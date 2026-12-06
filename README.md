@@ -1,13 +1,11 @@
 # MyCAM
 
-[![build-and-test](https://github.com/OWNER/MyCAM/actions/workflows/build.yml/badge.svg)](https://github.com/OWNER/MyCAM/actions/workflows/build.yml)
+[![build-and-test](https://github.com/Mltersdass/mycam-project-2026/actions/workflows/build.yml/badge.svg)](https://github.com/Mltersdass/mycam-project-2026/actions/workflows/build.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 一个用 C++17 / Qt 6 / OpenCASCADE 写的 **2.5D 轮廓铣 CAM**，从 STEP 三维模型直接生成 Fanuc 风格的 G 代码。
 
 面向学习 CAM 原理、以及快速处理平面类零件（外形切割、挖腔、通孔）。
-
-> 徽章里的 `OWNER` 需要替换成你的 GitHub 用户名，CI 才会显示真实状态（见「持续集成」）。
 
 ---
 
@@ -220,8 +218,6 @@ cmake --build tests/build-noclip --config Release
 
 **CI 不构建 GUI**：Qt 与 OpenCASCADE 未安装在 runner 上（Qt 安装器需要账号、OCCT 体积大且构建慢），
 因此 **界面、STEP 导入、3D 视图只在本地验证**。CI 保证的是核心算法与测试始终可编译可运行。
-
-> 首次推送到 GitHub 后，把 README 顶部徽章里的 `OWNER` 换成你的用户名。
 
 ---
 
