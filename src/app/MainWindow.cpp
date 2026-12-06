@@ -1192,21 +1192,30 @@ void MainWindow::onPresetDelete()
 
     const auto answer = QMessageBox::question(
         this, QStringLiteral("删除确认"),
-        QStringLiteral("确定删除预设「%1」吗？此操作无法撤销。").arg(label),
+        QStringLiteral("确定删除预设「%1」吗？\n\n"
+                       "文件会被移入回收站，需要时可以从中恢复。").arg(label),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
 
     if (answer != QMessageBox::Yes)
         return;
 
-    if (!QFile::remove(path))
+    bool        recycled = false;
+    std::string error;
+    if (!cam::deletePresetFile(path.toUtf8().toStdString(), &recycled, &error))
     {
         QMessageBox::warning(this, QStringLiteral("删除失败"),
-                             QStringLiteral("无法删除 %1").arg(path));
+                             QStringLiteral("无法删除 %1\n%2")
+                                 .arg(path, utf8ToQString(error)));
         return;
     }
 
     refreshPresetList();
-    statusBar()->showMessage(QStringLiteral("已删除预设：%1").arg(label), 5000);
+
+    statusBar()->showMessage(
+        recycled
+            ? QStringLiteral("已删除预设「%1」（已移入回收站）").arg(label)
+            : QStringLiteral("已删除预设「%1」（已移到 presets/_trash）").arg(label),
+        8000);
 }
 
 void MainWindow::onSaveGCode()

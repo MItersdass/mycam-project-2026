@@ -73,6 +73,19 @@ bool savePresetFile(const std::string& path,
 // Reads and parses a preset file.
 PresetLoadResult loadPresetFile(const std::string& path);
 
+// Removes a preset file, preferring a recoverable delete.
+//
+// On Windows the file goes to the Recycle Bin, so a mis-click can be undone from
+// Explorer. If that fails (network path, no shell, the file is on a volume without
+// a bin) the file is moved into a "_trash" folder next to the presets instead of
+// being destroyed, so the user can still get it back.
+//
+// Returns false with a message only when the file could not be removed at all.
+// `recycled` reports which path was taken, for the status message.
+bool deletePresetFile(const std::string& path,
+                      bool*              recycled,
+                      std::string*       error);
+
 // Sanitises a user-supplied preset name for use as a file name:
 // removes path separators and characters Windows forbids, trims spaces, and
 // falls back to "preset" when nothing usable remains.

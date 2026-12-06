@@ -7,9 +7,11 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
+#include <shellapi.h>
 #endif
 
 namespace cam {
@@ -472,6 +474,93 @@ PresetLoadResult loadPresetFile(const std::string& path)
     buf << in.rdbuf();
 
     return parsePreset(buf.str(), stem);
+}
+
+// ---------------------------------------------------------------------------
+bool deletePresetFile(const std::string& path, bool* recycled, std::string* error)
+{
+    if (recycled) *recycled = false;
+
+    const std::filesystem::path p = pathFromUtf8(path);
+
+    if (!std::filesystem::exists(p))
+    {
+        if (error) *error = "file does not exist: " + pathToUtf8(p);
+        return false;
+    }
+
+    // ---- 1. Recycle Bin ----
+    //
+    // SHFileOperationW needs a double-NUL terminated path list. It is the only
+    // API that works on every Windows version still in support; IFileOperation
+    // would be the modern replacement but needs COM initialisation on the calling
+    // thread, which a Qt slot does not guarantee.
+#ifdef _WIN32
+    {
+        const std::wstring wide = p.wstring();
+
+        std::vector<wchar_t> from(wide.begin(), wide.end());
+        from.push_back(L'\0');
+        from.push_back(L'\0');
+
+        SHFILEOPSTRUCTW op{};
+        op.hwnd   = nullptr;
+        op.wFunc  = FO_DELETE;
+        op.pFrom  = from.data();
+        op.pTo    = nullptr;
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+
+        const int rc = ::SHFileOperationW(&op);
+
+        if (rc == 0 && !op.fAnyOperationsAborted && !std::filesystem::exists(p))
+        {
+            if (recycled) *recycled = true;
+            return true;
+        }
+        // Fall through to the backup folder: the recycle bin is unavailable
+        // (network share, no recycle bin for this volume, shell refused).
+    }
+#endif
+
+    // ---- 2. Move into a _trash folder next to the preset ----
+    try
+    {
+        const std::filesystem::path trashDir = p.parent_path() / "_trash";
+        std::filesystem::create_directories(trashDir);
+
+        // Keep the original name, but never overwrite an earlier deleted preset.
+        std::filesystem::path target = trashDir / p.filename();
+        if (std::filesystem::exists(target))
+        {
+            const std::string base = pathToUtf8(p.stem());
+            const std::string ext  = pathToUtf8(p.extension());
+
+            for (int n = 2; n < 1000; ++n)
+            {
+                const std::filesystem::path candidate =
+                    trashDir / pathFromUtf8(base + "_" + std::to_string(n) + ext);
+                if (!std::filesystem::exists(candidate))
+                {
+                    target = candidate;
+                    break;
+                }
+            }
+        }
+
+        std::filesystem::rename(p, target);
+
+        if (error)
+        {
+            *error = "recycled to " + pathToUtf8(target);
+        }
+        if (recycled) *recycled = false;
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        if (error) *error = ex.what();
+        return false;
+    }
 }
 
 // ---------------------------------------------------------------------------

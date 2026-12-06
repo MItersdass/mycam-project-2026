@@ -308,6 +308,64 @@ int main()
         std::filesystem::remove_all(dir);
     }
 
+    // =====================================================================
+    // 8. deleting a preset is recoverable
+    // =====================================================================
+    std::printf("\n[8] delete moves the file aside instead of destroying it\n");
+    {
+        const std::filesystem::path dir =
+            std::filesystem::temp_directory_path() / "mycam_preset_delete";
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+
+        const std::filesystem::path file = dir / "to_be_deleted.ini";
+        const PresetData data = makeDistinctPreset();
+
+        std::string err;
+        check(savePresetFile(file.string(), data, "doomed", &err), "file saved");
+        check(std::filesystem::exists(file), "file exists before delete");
+
+        bool recycled = false;
+        std::string note;
+        const bool deleted = deletePresetFile(file.string(), &recycled, &note);
+
+        check(deleted, "delete reports success");
+        check(!std::filesystem::exists(file), "the original path no longer exists");
+
+        // Either it went to the Recycle Bin (recycled == true) or into the local
+        // _trash folder. On a CI runner the shell may be unavailable, so both
+        // outcomes are acceptable - but in neither case may the bytes be gone.
+        if (!recycled)
+        {
+            const std::filesystem::path trash = dir / "_trash";
+            check(std::filesystem::exists(trash), "fallback _trash folder created");
+
+            bool found = false;
+            if (std::filesystem::exists(trash))
+            {
+                for (const auto& entry : std::filesystem::directory_iterator(trash))
+                {
+                    if (entry.path().extension() == ".ini")
+                        found = true;
+                }
+            }
+            check(found, "the deleted file is preserved in _trash");
+        }
+        else
+        {
+            std::printf("    (removed via the Recycle Bin)\n");
+        }
+
+        // Deleting a file that is not there must fail cleanly.
+        bool recycled2 = false;
+        std::string note2;
+        check(!deletePresetFile(file.string(), &recycled2, &note2),
+              "deleting a missing file reports failure");
+        check(!note2.empty(), "and gives a message");
+
+        std::filesystem::remove_all(dir);
+    }
+
     std::printf("\nresult: %s (%d failures)\n",
                 g_failures == 0 ? "ALL PASSED" : "FAILURES", g_failures);
 
