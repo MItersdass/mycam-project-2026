@@ -39,14 +39,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
+      # The windows-2022 image ships with the VS 2022 build tools already on PATH,
+      # so no msvc-dev-cmd step is needed. (That action only publishes Node.js 20
+      # builds, which GitHub now warns about.)
       - name: Show toolchain versions
+        shell: pwsh
         run: |
           cmake --version
           cl 2>&1 | Select-Object -First 2
@@ -81,7 +80,7 @@ jobs:
     name: vendored deps present
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Verify Clipper2 files
         run: |
           set -e
