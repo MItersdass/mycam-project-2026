@@ -116,6 +116,7 @@ private:
     QDoubleSpinBox* m_stepOver     = nullptr;   // 挖腔步距（% 刀具直径）
     QCheckBox*      m_useArcs      = nullptr;   // 圆孔输出 G02/G03
     QCheckBox*      m_continuous   = nullptr;   // 挖腔连续下刀
+    QCheckBox*      m_pocketAvoidHoles = nullptr;   // 挖腔绕开孔
     QComboBox*      m_presetBox    = nullptr;   // 已保存的参数预设
     QPushButton*    m_presetSave   = nullptr;
     QPushButton*    m_presetDelete = nullptr;

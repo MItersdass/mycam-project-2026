@@ -236,10 +236,18 @@ void MainWindow::buildUi()
                            "下刀次数从「圈数 × 层数」降到「层数」，效率更高。\n"
                            "关闭后每圈单独下刀抬刀。"));
 
+        m_pocketAvoidHoles = new QCheckBox(QStringLiteral("挖腔绕开孔"), box);
+        m_pocketAvoidHoles->setChecked(false);
+        m_pocketAvoidHoles->setToolTip(
+            QStringLiteral("勾选：刀具绕开孔，路径在孔处断开（适合盲孔、台阶孔）。\n"
+                           "不勾选：刀具直接穿过孔（适合通孔）。\n\n"
+                           "通孔里本来就是空的，穿过不切任何材料，路径干净得多。"));
+
         form->addRow(QStringLiteral("方式"), m_strategy);
         form->addRow(QStringLiteral("步距"), m_stepOver);
         form->addRow(QString(), m_useArcs);
         form->addRow(QString(), m_continuous);
+        form->addRow(QString(), m_pocketAvoidHoles);
 
         paramLayout->addWidget(box);
 
@@ -454,6 +462,13 @@ void MainWindow::connectAutoUpdate()
         connect(m_continuous, &QCheckBox::toggled,
                 this, &MainWindow::scheduleRegenerate);
     }
+
+    // Avoiding the holes changes the toolpath entirely.
+    if (m_pocketAvoidHoles)
+    {
+        connect(m_pocketAvoidHoles, &QCheckBox::toggled,
+                this, &MainWindow::scheduleRegenerate);
+    }
 }
 
 void MainWindow::scheduleRegenerate()
@@ -592,10 +607,19 @@ void MainWindow::regenerate(bool reportErrors)
     const bool pocketMode = m_strategy && m_strategy->currentData().toInt() == 1;
     const double stepOver = m_stepOver ? (m_stepOver->value() / 100.0) : 0.7;
 
+    // Whether the pocket clears around the holes or runs straight through them.
+    //
+    // A through hole is already void, so the cutter may cross it without cutting
+    // anything: ignoring the holes there gives a clean set of concentric loops
+    // instead of loops chopped into fragments at every hole. A blind or stepped
+    // hole still has material under it, so the cutter must go around.
+    const bool avoidHoles = m_pocketAvoidHoles && m_pocketAvoidHoles->isChecked();
+
     ContourToolpath toolpathGen;
     const MultiToolpathResult result =
-        pocketMode ? toolpathGen.generatePocketAvoiding(m_contour, m_holes, tool, params, stepOver)
-                   : toolpathGen.generateOuterAndHoles(m_contour, m_holes, tool, params);
+        !pocketMode ? toolpathGen.generateOuterAndHoles(m_contour, m_holes, tool, params)
+        : avoidHoles ? toolpathGen.generatePocketAvoiding(m_contour, m_holes, tool, params, stepOver)
+                     : toolpathGen.generatePocket(m_contour, tool, params, stepOver);
 
     m_preview->setContour(m_contour);
 
