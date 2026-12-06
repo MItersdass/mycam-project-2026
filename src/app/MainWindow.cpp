@@ -511,6 +511,25 @@ void MainWindow::buildMenu()
     actQuit->setShortcut(QKeySequence::Quit);
     connect(actQuit, &QAction::triggered, this, &QWidget::close);
 
+    QMenu* viewMenu = menuBar()->addMenu(QStringLiteral("视图(&V)"));
+    {
+        QAction* actRapids = viewMenu->addAction(QStringLiteral("显示快速移动 (G00)"));
+        actRapids->setCheckable(true);
+        actRapids->setChecked(false);
+        actRapids->setToolTip(
+            QStringLiteral("勾选后，2D 预览用灰色虚线画出 G00 空行程。\n"
+                           "用于区分「刀具真的斜穿了工件」和「只是层间抬刀定位」。"));
+        connect(actRapids, &QAction::toggled, this, [this](bool on)
+        {
+            if (m_preview)
+                m_preview->setRapidsVisible(on);
+#ifdef MYCAM_HAS_OCCT
+            if (m_viewer3d)
+                m_viewer3d->setRapidsVisible(on);
+#endif
+        });
+    }
+
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("帮助(&H)"));
     QAction* actAbout = helpMenu->addAction(QStringLiteral("关于(&A)"));
     connect(actAbout, &QAction::triggered, this, [this]()

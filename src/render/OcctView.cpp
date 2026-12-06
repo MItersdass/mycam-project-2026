@@ -118,7 +118,10 @@ void ContourPreview::setAnnotatedToolpath(const AnnotatedToolpath& path)
         const QPointF prevQ(prev.pos.x, prev.pos.y);
         const double d = std::hypot(q.x() - prevQ.x(), q.y() - prevQ.y());
 
-        // A pure vertical move (plunge / retract) has no XY extent: skip it.
+        // A pure vertical move (plunge / retract) has no XY extent: the preview
+        // cannot show it, so it contributes nothing. It is dropped here rather
+        // than appended with a flag, because a point with no XY extent would draw
+        // a zero-length line at the current position.
         if (d < 1e-9)
             continue;
 
@@ -165,6 +168,17 @@ void ContourPreview::setAnnotatedToolpath(const AnnotatedToolpath& path)
 
         m_path.append(q);
         m_segmentIsRapid.append(pp.motion == Motion::Rapid);
+    }
+
+    // Invariant: the two arrays must stay index-aligned. A mismatch would make
+    // the drawing loop read the wrong flag and paint rapids as cuts.
+    Q_ASSERT(m_path.size() == m_segmentIsRapid.size());
+    if (m_path.size() != m_segmentIsRapid.size())
+    {
+        qWarning("ContourPreview: path/flag size mismatch (%lld vs %lld)",
+                 static_cast<long long>(m_path.size()),
+                 static_cast<long long>(m_segmentIsRapid.size()));
+        m_segmentIsRapid.resize(m_path.size());
     }
 
     computeBounds();
