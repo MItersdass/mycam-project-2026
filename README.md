@@ -1,6 +1,6 @@
 # MyCAM
 
-[![build-and-test](https://github.com/Mltersdass/mycam-project-2026/actions/workflows/build.yml/badge.svg)](https://github.com/Mltersdass/mycam-project-2026/actions/workflows/build.yml)
+[![build-and-test](https://github.com/MItersdass/mycam-project-2026/actions/workflows/build.yml/badge.svg)](https://github.com/MItersdass/mycam-project-2026/actions/workflows/build.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 一个用 C++17 / Qt 6 / OpenCASCADE 写的 **2.5D 轮廓铣 CAM**，从 STEP 三维模型直接生成 Fanuc 风格的 G 代码。
