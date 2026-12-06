@@ -795,21 +795,47 @@ void MainWindow::onLoadStep()
         return;
 
     // Import at the stock top surface: that is the face the toolpath runs along.
-    const double zPlane = m_stockTopZ->value();
+    double zPlane = m_stockTopZ->value();
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
 
     StepImporter importer;
-    const StepImportResult imported =
+    StepImportResult imported =
         importer.import(file.toUtf8().toStdString(), zPlane, /*zTolerance*/ 0.5, /*deflection*/ 0.05);
+
+    // The user usually does not know the model's Z range before importing, so the
+    // default stock-top value often misses every face. Rather than making them
+    // guess and retry, fall back to the model's HIGHEST horizontal face - that is
+    // the natural machining plane for a 2.5D part - and tell them what happened.
+    bool autoPickedTop = false;
+    if (!imported.ok && imported.faceCount > 0)
+    {
+        const double fallback = imported.maxZ;
+
+        if (std::fabs(fallback - zPlane) > 1e-6)
+        {
+            StepImportResult retry =
+                importer.import(file.toUtf8().toStdString(), fallback,
+                                /*zTolerance*/ 0.5, /*deflection*/ 0.05);
+
+            if (retry.ok)
+            {
+                imported     = retry;
+                zPlane       = fallback;
+                autoPickedTop = true;
+            }
+        }
+    }
 
     if (!imported.ok)
     {
         QApplication::restoreOverrideCursor();
         QMessageBox::warning(
             this, QStringLiteral("STEP 导入失败"),
-            QStringLiteral("文件：%1\n\n%2\n\n提示：模型 Z 范围 %3 ~ %4 mm。\n"
-                           "「毛坯顶面 Z」需要落在模型的一个水平顶面上。")
+            QStringLiteral("文件：%1\n\n%2\n\n模型 Z 范围 %3 ~ %4 mm，"
+                           "最高的水平面也没有可用的封闭轮廓。\n\n"
+                           "这一步需要模型上有一个与 XY 平面平行的面，"
+                           "且该面上有封闭轮廓。")
                 .arg(QFileInfo(file).fileName())
                 .arg(QString::fromStdString(imported.error))
                 .arg(imported.minZ, 0, 'f', 2)
@@ -866,6 +892,16 @@ void MainWindow::onLoadStep()
     m_suppressAutoUpdate = false;
 
     regenerate(false);
+
+    if (autoPickedTop)
+    {
+        statusBar()->showMessage(
+            QStringLiteral("已自动选用模型顶面 Z = %1 mm 作为加工平面"
+                           "（原设定 %2 mm 处没有水平面）")
+                .arg(zPlane, 0, 'f', 2)
+                .arg(0.0, 0, 'f', 2),
+            10000);
+    }
 
     if (m_contourLabel)
         m_contourLabel->setText(
