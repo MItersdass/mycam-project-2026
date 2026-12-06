@@ -217,7 +217,7 @@ cmake --build tests/build-noclip --config Release
 | `vendored deps present` | 检查 `third_party/clipper2` 的文件未被误删 |
 
 **CI 不构建 GUI**：Qt 与 OpenCASCADE 未安装在 runner 上（Qt 安装器需要账号、OCCT 体积大且构建慢），
-因此 **界面、STEP 导入、3D 视图只在本地验证**。CI 保证的是核心算法与测试始终可编译可运行。
+因此 **界面、用STEP 导入、3D 视图只在本地验证**。CI 保证的是核心算法与测试始终可编译可运行。
 
 ---
 
