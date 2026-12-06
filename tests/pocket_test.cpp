@@ -441,6 +441,74 @@ int main()
     }
 
     // =====================================================================
+    // 8. Continuous pocket: far fewer plunges and retracts
+    // =====================================================================
+    std::printf("\n[8] continuous pocket entry\n");
+    {
+        Tool tool;
+        tool.diameter = 6.0;
+
+        MachiningParams mp;
+        mp.stockTopZ = 0.0;
+        mp.finalZ    = -4.0;
+        mp.cutDepth  = 2.0;
+        mp.safeZ     = 5.0;
+
+        const Contour rect = makeRect(100.0, 60.0);
+
+        auto count = [](const MultiToolpathResult& r, Motion m)
+        {
+            int n = 0;
+            for (const PathPoint& pp : r.annotated)
+                if (pp.motion == m) ++n;
+            return n;
+        };
+
+        MachiningParams discrete = mp;
+        discrete.continuousPocket = false;
+        const MultiToolpathResult resDisc = gen.generatePocket(rect, tool, discrete, 0.7);
+
+        MachiningParams continuous = mp;
+        continuous.continuousPocket = true;
+        const MultiToolpathResult resCont = gen.generatePocket(rect, tool, continuous, 0.7);
+
+        check(resDisc.ok && resCont.ok, "both entry strategies succeed");
+
+        const int plungesDisc = count(resDisc, Motion::Plunge);
+        const int plungesCont = count(resCont, Motion::Plunge);
+        const int rapidsDisc  = count(resDisc, Motion::Rapid);
+        const int rapidsCont  = count(resCont, Motion::Rapid);
+
+        std::printf("    discrete:   %d plunges, %d rapids, %zu points\n",
+                    plungesDisc, rapidsDisc, resDisc.points.size());
+        std::printf("    continuous: %d plunges, %d rapids, %zu points\n",
+                    plungesCont, rapidsCont, resCont.points.size());
+
+        // Continuous entry should plunge exactly once per Z level.
+        check(plungesCont == resCont.passes,
+              "continuous mode plunges once per Z pass");
+        check(plungesCont < plungesDisc,
+              "continuous mode plunges fewer times than discrete mode");
+        check(rapidsCont < rapidsDisc,
+              "continuous mode has fewer rapids than discrete mode");
+
+        // Both must still cover the same material: every cutting point inside the
+        // wall offset and the loop count identical.
+        check(resDisc.contours == resCont.contours,
+              "both modes produce the same number of loops");
+
+        bool inside = true;
+        for (const PathPoint& pp : resCont.annotated)
+        {
+            if (pp.motion != Motion::Cut) continue;
+            if (pp.pos.x < 3.0 - 1e-3 || pp.pos.x > 97.0 + 1e-3 ||
+                pp.pos.y < 3.0 - 1e-3 || pp.pos.y > 57.0 + 1e-3)
+                inside = false;
+        }
+        check(inside, "continuous pocket cutting points stay inside the wall offset");
+    }
+
+    // =====================================================================
     std::printf("\nresult: %s (%d failures)\n",
                 g_failures == 0 ? "ALL PASSED" : "FAILURES", g_failures);
 

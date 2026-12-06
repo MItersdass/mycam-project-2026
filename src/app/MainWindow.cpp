@@ -208,9 +208,17 @@ void MainWindow::buildUi()
                            "G 代码更短，机床走圆弧更平滑。\n"
                            "关闭后按折线逐段输出 G01。"));
 
+        m_continuous = new QCheckBox(QStringLiteral("挖腔连续下刀（不逐圈抬刀）"), box);
+        m_continuous->setChecked(true);
+        m_continuous->setToolTip(
+            QStringLiteral("相邻圈之间保持深度直接过渡，每层只下刀、抬刀一次。\n"
+                           "下刀次数从「圈数 × 层数」降到「层数」，效率更高。\n"
+                           "关闭后每圈单独下刀抬刀。"));
+
         form->addRow(QStringLiteral("方式"), m_strategy);
         form->addRow(QStringLiteral("步距"), m_stepOver);
         form->addRow(QString(), m_useArcs);
+        form->addRow(QString(), m_continuous);
 
         paramLayout->addWidget(box);
 
@@ -375,6 +383,13 @@ void MainWindow::connectAutoUpdate()
         connect(m_useArcs, &QCheckBox::toggled,
                 this, &MainWindow::scheduleRegenerate);
     }
+
+    // The pocket entry strategy changes the toolpath itself.
+    if (m_continuous)
+    {
+        connect(m_continuous, &QCheckBox::toggled,
+                this, &MainWindow::scheduleRegenerate);
+    }
 }
 
 void MainWindow::scheduleRegenerate()
@@ -487,6 +502,7 @@ MachiningParams MainWindow::currentParams() const
     params.radialAllowance = m_allowance->value();
     params.climbMilling    = m_climbMilling->isChecked();
     params.useArcs         = m_useArcs ? m_useArcs->isChecked() : false;
+    params.continuousPocket = m_continuous ? m_continuous->isChecked() : false;
     return params;
 }
 

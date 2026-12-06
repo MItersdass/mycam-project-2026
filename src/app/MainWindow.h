@@ -99,6 +99,7 @@ private:
     QComboBox*      m_strategy     = nullptr;   // 轮廓铣 / 挖腔
     QDoubleSpinBox* m_stepOver     = nullptr;   // 挖腔步距（% 刀具直径）
     QCheckBox*      m_useArcs      = nullptr;   // 圆孔输出 G02/G03
+    QCheckBox*      m_continuous   = nullptr;   // 挖腔连续下刀
 
     // --- output widgets ---
     ContourPreview* m_preview  = nullptr;

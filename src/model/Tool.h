@@ -239,6 +239,18 @@ struct MachiningParams
     // instead of one G01 per segment. Turns a discretised hole into one block.
     bool   useArcs      = true;
     double arcTolerance = 0.002; // mm, max deviation allowed by a fitted arc
+
+    // ---- pocket entry strategy ----
+
+    // true  : stay at depth between concentric loops, feeding straight across
+    //         the (at most one step-over wide) gap. One plunge and one retract
+    //         per Z level instead of two per loop.
+    // false : retract to the clearance plane between every loop.
+    //
+    // Continuous is faster and is safe because adjacent loops are one step over
+    // apart - never more than the tool diameter - so the cutter cannot be asked
+    // to cross uncleared material wider than itself.
+    bool continuousPocket = true;
 };
 
 // ---------------------------------------------------------------------------

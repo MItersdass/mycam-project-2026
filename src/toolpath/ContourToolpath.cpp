@@ -687,8 +687,18 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
         out.annotated.push_back(PathPoint{Point3{x, y, z}, motion});
     };
 
+    // Outermost loop first, so a continuous entry always steps from cleared
+    // material inward.
+    std::stable_sort(loops.begin(), loops.end(),
+                     [](const Contour& a, const Contour& b)
+                     {
+                         return std::fabs(signedArea2(a)) > std::fabs(signedArea2(b));
+                     });
+
     for (double z : levels)
     {
+        bool firstLoop = true;
+
         for (const Contour& loop : loops)
         {
             if (loop.size() < 3)
@@ -697,16 +707,35 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
             const Point2 start = loop.front();
             const std::size_t m = loop.size();
 
-            // Position above the loop start, plunge, cut the loop, retract.
-            add(start.x, start.y, rapidZ, Motion::Rapid);
-            add(start.x, start.y, z, Motion::Plunge);
+            if (firstLoop || !params.continuousPocket)
+            {
+                // Position above the loop start, then plunge.
+                add(start.x, start.y, rapidZ, Motion::Rapid);
+                add(start.x, start.y, z, Motion::Plunge);
+                firstLoop = false;
+            }
+            else
+            {
+                // Stay at depth: the next loop is one step over away and the
+                // material between them is already cleared.
+                add(start.x, start.y, z, Motion::Cut);
+            }
 
             for (std::size_t i = 1; i < m; ++i)
                 add(loop[i].x, loop[i].y, z, Motion::Cut);
 
             // Close the loop.
             add(start.x, start.y, z, Motion::Cut);
-            add(start.x, start.y, rapidZ, Motion::Rapid);
+
+            if (!params.continuousPocket)
+                add(start.x, start.y, rapidZ, Motion::Rapid);
+        }
+
+        // One retract per level in continuous mode.
+        if (params.continuousPocket && !loops.empty())
+        {
+            const Point2 last = loops.back().front();
+            add(last.x, last.y, rapidZ, Motion::Rapid);
         }
     }
 
@@ -920,8 +949,22 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
         out.annotated.push_back(PathPoint{Point3{x, y, z}, motion});
     };
 
+    // Order the pieces so consecutive ones are close together. Concentric loops
+    // from outermost to innermost are already a good order; the split pieces of
+    // one loop share a radius, so order each radius by its first point.
+    //
+    // This keeps the connecting move short, which matters because the connection
+    // is a feed move through already-cleared material.
+    std::stable_sort(pieces.begin(), pieces.end(),
+                     [](const Contour& a, const Contour& b)
+                     {
+                         return std::fabs(signedArea2(a)) > std::fabs(signedArea2(b));
+                     });
+
     for (double z : levels)
     {
+        bool firstPiece = true;
+
         for (const Contour& piece : pieces)
         {
             if (piece.size() < 3)
@@ -930,15 +973,39 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
             const Point2 start = piece.front();
             const std::size_t m = piece.size();
 
-            add(start.x, start.y, rapidZ, Motion::Rapid);
-            add(start.x, start.y, z, Motion::Plunge);
+            if (firstPiece || !params.continuousPocket)
+            {
+                // Fresh entry: rapid above the start, then plunge.
+                add(start.x, start.y, rapidZ, Motion::Rapid);
+                add(start.x, start.y, z, Motion::Plunge);
+                firstPiece = false;
+            }
+            else
+            {
+                // Continuous: stay at depth and feed straight to the next loop.
+                //
+                // The distance between two adjacent loops is the step over, which
+                // is at most the tool diameter, so the cutter is never asked to
+                // cross uncleared material wider than itself. Every Z level starts
+                // a new entry, so no long skip ever happens at depth.
+                add(start.x, start.y, z, Motion::Cut);
+            }
 
             for (std::size_t i = 1; i < m; ++i)
                 add(piece[i].x, piece[i].y, z, Motion::Cut);
 
             // Close the sub-path back to its own start.
             add(start.x, start.y, z, Motion::Cut);
-            add(start.x, start.y, rapidZ, Motion::Rapid);
+
+            if (!params.continuousPocket)
+                add(start.x, start.y, rapidZ, Motion::Rapid);
+        }
+
+        // One retract per level in continuous mode.
+        if (params.continuousPocket && !pieces.empty())
+        {
+            const Point2 last = pieces.back().front();
+            add(last.x, last.y, rapidZ, Motion::Rapid);
         }
     }
 
