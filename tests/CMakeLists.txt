@@ -46,6 +46,7 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/toolpath/ArcFitter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
+    ${PROJECT_ROOT}/src/app/PresetStore.cpp
 )
 
 set(CORE_DEFINITIONS "")
@@ -102,6 +103,12 @@ add_executable(arc_test arc_test.cpp ${CORE_SOURCES})
 cam_setup_target(arc_test)
 
 # ---------------------------------------------------------------------------
+# 4. Parameter presets: text round trip, robustness, file I/O
+# ---------------------------------------------------------------------------
+add_executable(preset_test preset_test.cpp ${CORE_SOURCES})
+cam_setup_target(preset_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -114,3 +121,4 @@ enable_testing()
 add_test(NAME cam_test    COMMAND cam_test)
 add_test(NAME pocket_test COMMAND pocket_test)
 add_test(NAME arc_test    COMMAND arc_test)
+add_test(NAME preset_test COMMAND preset_test)

@@ -177,6 +177,8 @@ list(APPEND APP_SOURCES
     src/gcode/GCodeWriter.h
     src/gcode/GCodeValidator.cpp
     src/gcode/GCodeValidator.h
+    src/app/PresetStore.cpp
+    src/app/PresetStore.h
 )
 
 # 2D contour preview. Despite the file name, this implementation uses Qt only

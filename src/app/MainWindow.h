@@ -13,6 +13,7 @@
 #include <QMainWindow>
 #include <QString>
 
+#include "app/PresetStore.h"
 #include "model/Tool.h"
 
 class QDoubleSpinBox;
@@ -23,6 +24,7 @@ class QLabel;
 class QTimer;
 class QTabWidget;
 class QComboBox;
+class QPushButton;
 
 namespace cam {
 
@@ -47,6 +49,9 @@ private slots:
     void onSaveGCode();
     void onResetToRectangle();
     void onValidate();
+    void onPresetSelected(int index);
+    void onPresetSaveAs();
+    void onPresetDelete();
 
     // Fired by the debounce timer after a parameter changed.
     void onAutoRegenerate();
@@ -67,6 +72,17 @@ private:
     // Reads the current parameters into a Tool / MachiningParams pair.
     Tool            currentTool() const;
     MachiningParams currentParams() const;
+
+    // --- parameter presets ---
+    //
+    // Presets live in a per-user directory, one .ini file each. The combo box
+    // lists what is on disk; selecting an entry applies it, "Save as" writes a
+    // new one, "Delete" removes the selected file.
+    void refreshPresetList();
+    void applyPreset(const PresetData& data);
+    PresetData currentPresetData() const;
+    QString presetDirectory() const;
+    QString presetPathFor(const QString& name) const;
 
     // Regenerates the toolpath and G-code from m_contour.
     // Called after loading a contour or changing a parameter.
@@ -100,6 +116,9 @@ private:
     QDoubleSpinBox* m_stepOver     = nullptr;   // 挖腔步距（% 刀具直径）
     QCheckBox*      m_useArcs      = nullptr;   // 圆孔输出 G02/G03
     QCheckBox*      m_continuous   = nullptr;   // 挖腔连续下刀
+    QComboBox*      m_presetBox    = nullptr;   // 已保存的参数预设
+    QPushButton*    m_presetSave   = nullptr;
+    QPushButton*    m_presetDelete = nullptr;
 
     // --- output widgets ---
     ContourPreview* m_preview  = nullptr;

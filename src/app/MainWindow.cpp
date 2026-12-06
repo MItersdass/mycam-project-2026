@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
@@ -12,14 +13,18 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QTabWidget>
 #include <QStatusBar>
 #include <QTextStream>
@@ -112,6 +117,9 @@ MainWindow::MainWindow(QWidget* parent)
 
     buildUi();          // creates widgets and calls loadParametersIntoUi()
     buildMenu();        // needs menuBar(), independent of parameters
+
+    // Populate the preset list from disk once the widgets exist.
+    refreshPresetList();
 
     // Start with the default rectangle and generate immediately so the window
     // opens with a usable preview and G-code instead of an empty view.
@@ -231,6 +239,34 @@ void MainWindow::buildUi()
         connect(m_strategy, &QComboBox::currentIndexChanged,
                 this, [syncStepOver](int) { syncStepOver(); });
         syncStepOver();
+    }
+
+    // Preset group
+    {
+        auto* box = new QGroupBox(QStringLiteral("参数预设"), paramPanel);
+        auto* form = new QFormLayout(box);
+
+        m_presetBox = new QComboBox(box);
+        m_presetBox->setMinimumWidth(150);
+
+        m_presetSave = new QPushButton(QStringLiteral("另存为..."), box);
+        m_presetDelete = new QPushButton(QStringLiteral("删除"), box);
+
+        auto* row = new QHBoxLayout();
+        row->addWidget(m_presetSave);
+        row->addWidget(m_presetDelete);
+
+        form->addRow(QStringLiteral("预设"), m_presetBox);
+        form->addRow(QString(), row);
+
+        paramLayout->addWidget(box);
+
+        connect(m_presetBox, &QComboBox::currentIndexChanged,
+                this, &MainWindow::onPresetSelected);
+        connect(m_presetSave, &QPushButton::clicked,
+                this, &MainWindow::onPresetSaveAs);
+        connect(m_presetDelete, &QPushButton::clicked,
+                this, &MainWindow::onPresetDelete);
     }
 
     // Output group
@@ -872,6 +908,252 @@ void MainWindow::onValidate()
                 .arg(result.errorCount)
                 .arg(result.warningCount), 8000);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Parameter presets
+// ---------------------------------------------------------------------------
+
+QString MainWindow::presetDirectory() const
+{
+    // Per-user application data, e.g.
+    //   C:/Users/<user>/AppData/Roaming/MyCAM/MyCAM/presets
+    // Writing next to the executable would fail when the program lives under
+    // Program Files, so the standard location is used instead.
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return base.isEmpty() ? QStringLiteral("presets")
+                          : base + QStringLiteral("/presets");
+}
+
+QString MainWindow::presetPathFor(const QString& name) const
+{
+    const QString safe = QString::fromStdString(cam::sanitizePresetName(name.toStdString()));
+    return presetDirectory() + QStringLiteral("/") + safe + QStringLiteral(".ini");
+}
+
+PresetData MainWindow::currentPresetData() const
+{
+    PresetData data;
+    data.tool   = currentTool();
+    data.params = currentParams();
+
+    if (m_strategy && m_strategy->currentData().toInt() == 1)
+        data.strategy = cam::MachiningStrategy::Pocket;
+    else
+        data.strategy = cam::MachiningStrategy::Contour;
+
+    data.stepOverPercent = m_stepOver ? m_stepOver->value() : 70.0;
+    data.programNumber   = m_programNo ? m_programNo->value() : 1000;
+    data.useG54          = m_useG54 && m_useG54->isChecked();
+    return data;
+}
+
+void MainWindow::applyPreset(const cam::PresetData& data)
+{
+    // Suppress the debounce timer while the widgets are being overwritten,
+    // otherwise every setValue() would schedule a regeneration.
+    m_suppressAutoUpdate = true;
+
+    if (m_toolDiameter) m_toolDiameter->setValue(data.tool.diameter);
+    if (m_toolNumber)   m_toolNumber->setValue(data.tool.number);
+
+    if (m_feedRate)        m_feedRate->setValue(data.params.feedRate);
+    if (m_plungeFeed)      m_plungeFeed->setValue(data.params.plungeFeed);
+    if (m_spindleSpeed)    m_spindleSpeed->setValue(static_cast<int>(data.params.spindleSpeed));
+    if (m_safeZ)           m_safeZ->setValue(data.params.safeZ);
+    if (m_stockTopZ)       m_stockTopZ->setValue(data.params.stockTopZ);
+    if (m_finalZ)          m_finalZ->setValue(data.params.finalZ);
+    if (m_cutDepth)        m_cutDepth->setValue(data.params.cutDepth);
+    if (m_allowance)       m_allowance->setValue(data.params.radialAllowance);
+
+    if (m_climbMilling)    m_climbMilling->setChecked(data.params.climbMilling);
+    if (m_useG54)          m_useG54->setChecked(data.useG54);
+    if (m_useArcs)         m_useArcs->setChecked(data.params.useArcs);
+    if (m_continuous)      m_continuous->setChecked(data.params.continuousPocket);
+
+    if (m_strategy)
+        m_strategy->setCurrentIndex(data.strategy == cam::MachiningStrategy::Pocket ? 1 : 0);
+    if (m_stepOver)
+        m_stepOver->setValue(data.stepOverPercent);
+    if (m_programNo)
+        m_programNo->setValue(data.programNumber);
+
+    m_suppressAutoUpdate = false;
+
+    // One regeneration for the whole preset rather than one per widget.
+    regenerate(false);
+}
+
+void MainWindow::refreshPresetList()
+{
+    if (!m_presetBox)
+        return;
+
+    const QString previous = m_presetBox->currentData().toString();
+
+    QSignalBlocker blocker(m_presetBox);
+    m_presetBox->clear();
+    m_presetBox->addItem(QStringLiteral("— 无 —"), QString());
+
+    QDir dir(presetDirectory());
+    if (dir.exists())
+    {
+        const QStringList files = dir.entryList({QStringLiteral("*.ini")},
+                                                QDir::Files, QDir::Name);
+        for (const QString& file : files)
+        {
+            const QString name = QFileInfo(file).completeBaseName();
+
+            // The display name may differ from the file name (a preset called
+            // "Alu 6061" lives in alu.ini), so read the NAME key for the label
+            // but keep the file as the identifier.
+            QString label = name;
+            const cam::PresetLoadResult res =
+                cam::loadPresetFile(dir.filePath(file).toStdString());
+            if (res.ok && !res.name.empty())
+                label = QString::fromStdString(res.name);
+
+            m_presetBox->addItem(label, name);
+        }
+    }
+
+    // Restore the previous selection when it still exists.
+    const int idx = m_presetBox->findData(previous);
+    if (idx >= 0)
+        m_presetBox->setCurrentIndex(idx);
+}
+
+void MainWindow::onPresetSelected(int index)
+{
+    if (index < 0 || !m_presetBox)
+        return;
+
+    const QString stem = m_presetBox->currentData().toString();
+    if (stem.isEmpty())
+        return;   // the "— 无 —" entry
+
+    const QString path = presetDirectory() + QStringLiteral("/") + stem + QStringLiteral(".ini");
+
+    // Loading a preset is a user action; wrap it so the debounce timer does not
+    // also fire and regenerate a second time.
+    m_suppressAutoUpdate = true;
+    const cam::PresetLoadResult res = cam::loadPresetFile(path.toStdString());
+    m_suppressAutoUpdate = false;
+
+    if (!res.ok)
+    {
+        QMessageBox::warning(this, QStringLiteral("读取失败"),
+                             QStringLiteral("无法读取预设：%1\n%2")
+                                 .arg(path, QString::fromStdString(res.error)));
+        return;
+    }
+
+    applyPreset(res.data);
+
+    if (!res.warnings.empty())
+    {
+        QStringList lines;
+        for (const std::string& w : res.warnings)
+            lines << QString::fromStdString(w);
+
+        QMessageBox::information(this, QStringLiteral("预设已载入，但有问题"),
+                                 QStringLiteral("以下内容被修正或忽略：\n\n%1")
+                                     .arg(lines.join(QLatin1Char('\n'))));
+    }
+
+    statusBar()->showMessage(
+        QStringLiteral("已载入预设：%1").arg(QString::fromStdString(res.name)), 5000);
+}
+
+void MainWindow::onPresetSaveAs()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        this, QStringLiteral("保存参数预设"),
+        QStringLiteral("预设名称（会作为文件名）："),
+        QLineEdit::Normal, m_presetBox ? m_presetBox->currentText() : QString(), &ok);
+
+    if (!ok)
+        return;
+
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty())
+    {
+        QMessageBox::information(this, QStringLiteral("名称为空"),
+                                 QStringLiteral("请输入一个预设名称。"));
+        return;
+    }
+
+    const QString path = presetPathFor(trimmed);
+    if (QFile::exists(path))
+    {
+        const auto answer = QMessageBox::question(
+            this, QStringLiteral("覆盖确认"),
+            QStringLiteral("预设「%1」已存在，要覆盖吗？").arg(trimmed),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes)
+            return;
+    }
+
+    std::string error;
+    const cam::PresetData data = currentPresetData();
+    if (!cam::savePresetFile(path.toStdString(), data, trimmed.toStdString(), &error))
+    {
+        QMessageBox::critical(this, QStringLiteral("保存失败"),
+                              QStringLiteral("无法写入 %1\n%2")
+                                  .arg(path, QString::fromStdString(error)));
+        return;
+    }
+
+    refreshPresetList();
+
+    if (m_presetBox)
+    {
+        const int idx = m_presetBox->findData(
+            QString::fromStdString(cam::sanitizePresetName(trimmed.toStdString())));
+        if (idx >= 0)
+        {
+            QSignalBlocker blocker(m_presetBox);
+            m_presetBox->setCurrentIndex(idx);
+        }
+    }
+
+    statusBar()->showMessage(QStringLiteral("预设已保存：%1").arg(trimmed), 5000);
+}
+
+void MainWindow::onPresetDelete()
+{
+    if (!m_presetBox)
+        return;
+
+    const QString stem = m_presetBox->currentData().toString();
+    if (stem.isEmpty())
+    {
+        QMessageBox::information(this, QStringLiteral("未选择预设"),
+                                 QStringLiteral("请先在下拉框里选择一个预设。"));
+        return;
+    }
+
+    const QString label  = m_presetBox->currentText();
+    const QString path   = presetDirectory() + QStringLiteral("/") + stem + QStringLiteral(".ini");
+
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("删除确认"),
+        QStringLiteral("确定删除预设「%1」吗？此操作无法撤销。").arg(label),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+
+    if (answer != QMessageBox::Yes)
+        return;
+
+    if (!QFile::remove(path))
+    {
+        QMessageBox::warning(this, QStringLiteral("删除失败"),
+                             QStringLiteral("无法删除 %1").arg(path));
+        return;
+    }
+
+    refreshPresetList();
+    statusBar()->showMessage(QStringLiteral("已删除预设：%1").arg(label), 5000);
 }
 
 void MainWindow::onSaveGCode()
