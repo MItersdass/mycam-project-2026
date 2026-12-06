@@ -154,6 +154,17 @@ StepImportResult StepImporter::import(const std::string& filePath,
     }
 
     // ---- read the file ----
+    //
+    // A fresh reader per call is required. STEPControl_Reader keeps session and
+    // model state from the previous ReadFile(), and calling ReadFile() twice on
+    // the same reader mixes the two models: the second TransferRoots() then walks
+    // dangling handles and the process crashes inside OCCT.
+    //
+    // The UI relies on this: it retries the import at a different Z plane when the
+    // first attempt finds no face, so two calls on one importer are normal.
+    m_impl->reader = STEPControl_Reader();
+    m_impl->loaded = false;
+
     const IFSelect_ReturnStatus status = m_impl->reader.ReadFile(filePath.c_str());
     if (status != IFSelect_RetDone)
     {

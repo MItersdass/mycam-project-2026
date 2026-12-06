@@ -799,9 +799,15 @@ void MainWindow::onLoadStep()
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
 
-    StepImporter importer;
-    StepImportResult imported =
-        importer.import(file.toUtf8().toStdString(), zPlane, /*zTolerance*/ 0.5, /*deflection*/ 0.05);
+    // A fresh importer per attempt. Reusing one StepImporter across calls makes
+    // STEPControl_Reader carry the first model into the second read, which used to
+    // crash inside OCCT on the retry below.
+    StepImportResult imported;
+    {
+        StepImporter importer;
+        imported = importer.import(file.toUtf8().toStdString(), zPlane,
+                                   /*zTolerance*/ 0.5, /*deflection*/ 0.05);
+    }
 
     // The user usually does not know the model's Z range before importing, so the
     // default stock-top value often misses every face. Rather than making them
@@ -814,14 +820,17 @@ void MainWindow::onLoadStep()
 
         if (std::fabs(fallback - zPlane) > 1e-6)
         {
-            StepImportResult retry =
-                importer.import(file.toUtf8().toStdString(), fallback,
-                                /*zTolerance*/ 0.5, /*deflection*/ 0.05);
+            StepImportResult retry;
+            {
+                StepImporter retryImporter;
+                retry = retryImporter.import(file.toUtf8().toStdString(), fallback,
+                                             /*zTolerance*/ 0.5, /*deflection*/ 0.05);
+            }
 
             if (retry.ok)
             {
-                imported     = retry;
-                zPlane       = fallback;
+                imported      = retry;
+                zPlane        = fallback;
                 autoPickedTop = true;
             }
         }

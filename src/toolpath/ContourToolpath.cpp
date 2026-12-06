@@ -958,12 +958,40 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
 
     for (double z : levels)
     {
-        bool firstPiece = true;
+        bool   firstPiece = true;
+        Point2 previousEnd{0.0, 0.0};
 
-        for (const Contour& piece : pieces)
+        for (const Contour& rawPiece : pieces)
         {
-            if (piece.size() < 3)
+            if (rawPiece.size() < 3)
                 continue;
+
+            // Rotate the loop so it STARTS at the vertex nearest to where the
+            // previous sub-path ended.
+            //
+            // Clipper2 returns each offset loop starting at an arbitrary vertex,
+            // so without this the move from one loop to the next has to cross the
+            // pocket diagonally - visibly a line straight through the part, and a
+            // full-width cut through material that has not been cleared yet.
+            // Aligning the start points turns that move into a short step over.
+            Contour piece = rawPiece;
+            if (!firstPiece && params.continuousPocket)
+            {
+                std::size_t best = 0;
+                double bestDist = 1e18;
+                for (std::size_t i = 0; i < piece.size(); ++i)
+                {
+                    const double d = length(piece[i] - previousEnd);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        best = i;
+                    }
+                }
+                if (best != 0)
+                    std::rotate(piece.begin(), piece.begin() + static_cast<std::ptrdiff_t>(best),
+                                piece.end());
+            }
 
             const Point2 start = piece.front();
             const std::size_t m = piece.size();
@@ -992,6 +1020,10 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
             // Close the sub-path back to its own start.
             add(start.x, start.y, z, Motion::Cut);
 
+            // Remember where the cutter ends up, so the next loop can be rotated
+            // to start as close to here as possible.
+            previousEnd = start;
+
             if (!params.continuousPocket)
                 add(start.x, start.y, rapidZ, Motion::Rapid);
         }
@@ -999,8 +1031,7 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
         // One retract per level in continuous mode.
         if (params.continuousPocket && !pieces.empty())
         {
-            const Point2 last = pieces.back().front();
-            add(last.x, last.y, rapidZ, Motion::Rapid);
+            add(previousEnd.x, previousEnd.y, rapidZ, Motion::Rapid);
         }
     }
 
