@@ -773,7 +773,7 @@ void MainWindow::onLoadStep()
 
     StepImporter importer;
     const StepImportResult imported =
-        importer.import(file.toStdString(), zPlane, /*zTolerance*/ 0.5, /*deflection*/ 0.05);
+        importer.import(file.toUtf8().toStdString(), zPlane, /*zTolerance*/ 0.5, /*deflection*/ 0.05);
 
     if (!imported.ok)
     {
@@ -886,7 +886,7 @@ void MainWindow::onValidate()
     bounds.stockTopZ = params.stockTopZ;
 
     const ValidationResult result =
-        GCodeValidator::validate(text.toStdString(), bounds);
+        GCodeValidator::validate(text.toUtf8().toStdString(), bounds);
 
     const std::string report = GCodeValidator::format(result);
     const QString reportQ = QString::fromStdString(report);
@@ -927,8 +927,15 @@ QString MainWindow::presetDirectory() const
 
 QString MainWindow::presetPathFor(const QString& name) const
 {
-    const QString safe = QString::fromStdString(cam::sanitizePresetName(name.toStdString()));
-    return presetDirectory() + QStringLiteral("/") + safe + QStringLiteral(".ini");
+    // toUtf8() rather than toStdString(): QString::toStdString() converts through
+    // the C locale, which mangles non-ASCII names on a Chinese Windows install
+    // ("铝件" became "??"). The sanitiser itself only removes forbidden bytes, so
+    // UTF-8 round trips through it unchanged.
+    const QByteArray utf8 = name.toUtf8();
+    const std::string safe = cam::sanitizePresetName(utf8.toStdString());
+    return presetDirectory() + QStringLiteral("/")
+           + QString::fromUtf8(safe.c_str(), static_cast<int>(safe.size()))
+           + QStringLiteral(".ini");
 }
 
 PresetData MainWindow::currentPresetData() const
@@ -1009,9 +1016,9 @@ void MainWindow::refreshPresetList()
             // but keep the file as the identifier.
             QString label = name;
             const cam::PresetLoadResult res =
-                cam::loadPresetFile(dir.filePath(file).toStdString());
+                cam::loadPresetFile(dir.filePath(file).toUtf8().toStdString());
             if (res.ok && !res.name.empty())
-                label = QString::fromStdString(res.name);
+                label = QString::fromUtf8(res.name.c_str());
 
             m_presetBox->addItem(label, name);
         }
@@ -1037,14 +1044,14 @@ void MainWindow::onPresetSelected(int index)
     // Loading a preset is a user action; wrap it so the debounce timer does not
     // also fire and regenerate a second time.
     m_suppressAutoUpdate = true;
-    const cam::PresetLoadResult res = cam::loadPresetFile(path.toStdString());
+    const cam::PresetLoadResult res = cam::loadPresetFile(path.toUtf8().toStdString());
     m_suppressAutoUpdate = false;
 
     if (!res.ok)
     {
         QMessageBox::warning(this, QStringLiteral("读取失败"),
                              QStringLiteral("无法读取预设：%1\n%2")
-                                 .arg(path, QString::fromStdString(res.error)));
+                                 .arg(path, QString::fromUtf8(res.error.c_str())));
         return;
     }
 
@@ -1054,7 +1061,7 @@ void MainWindow::onPresetSelected(int index)
     {
         QStringList lines;
         for (const std::string& w : res.warnings)
-            lines << QString::fromStdString(w);
+            lines << QString::fromUtf8(w.c_str());
 
         QMessageBox::information(this, QStringLiteral("预设已载入，但有问题"),
                                  QStringLiteral("以下内容被修正或忽略：\n\n%1")
@@ -1062,7 +1069,7 @@ void MainWindow::onPresetSelected(int index)
     }
 
     statusBar()->showMessage(
-        QStringLiteral("已载入预设：%1").arg(QString::fromStdString(res.name)), 5000);
+        QStringLiteral("已载入预设：%1").arg(QString::fromUtf8(res.name.c_str())), 5000);
 }
 
 void MainWindow::onPresetSaveAs()
@@ -1097,11 +1104,12 @@ void MainWindow::onPresetSaveAs()
 
     std::string error;
     const cam::PresetData data = currentPresetData();
-    if (!cam::savePresetFile(path.toStdString(), data, trimmed.toStdString(), &error))
+    if (!cam::savePresetFile(path.toUtf8().toStdString(), data,
+                           trimmed.toUtf8().toStdString(), &error))
     {
         QMessageBox::critical(this, QStringLiteral("保存失败"),
                               QStringLiteral("无法写入 %1\n%2")
-                                  .arg(path, QString::fromStdString(error)));
+                                  .arg(path, QString::fromUtf8(error.c_str())));
         return;
     }
 
@@ -1110,7 +1118,7 @@ void MainWindow::onPresetSaveAs()
     if (m_presetBox)
     {
         const int idx = m_presetBox->findData(
-            QString::fromStdString(cam::sanitizePresetName(trimmed.toStdString())));
+            QString::fromUtf8(cam::sanitizePresetName(trimmed.toUtf8().toStdString()).c_str()));
         if (idx >= 0)
         {
             QSignalBlocker blocker(m_presetBox);

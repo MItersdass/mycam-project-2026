@@ -8,6 +8,10 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace cam {
 
 namespace {
@@ -94,6 +98,57 @@ std::string numText(double v, int decimals)
     os.precision(decimals);
     os << v;
     return os.str();
+}
+
+// Builds a filesystem path from a UTF-8 string.
+//
+// On Windows, std::filesystem::path(const std::string&) decodes the bytes using
+// the CURRENT ANSI CODE PAGE, so a UTF-8 name such as "铝件.ini" turns into
+// mojibake and the file is written under the wrong name. Converting to UTF-16
+// first is the only portable way to get the intended file name, because
+// Windows paths are UTF-16 natively.
+std::filesystem::path pathFromUtf8(const std::string& utf8)
+{
+#ifdef _WIN32
+    if (utf8.empty())
+        return std::filesystem::path();
+
+    const int wideLen = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                              static_cast<int>(utf8.size()),
+                                              nullptr, 0);
+    if (wideLen <= 0)
+        return std::filesystem::path(utf8);   // fall back, better than throwing
+
+    std::wstring wide(static_cast<std::size_t>(wideLen), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                          wide.data(), wideLen);
+    return std::filesystem::path(wide);
+#else
+    return std::filesystem::path(utf8);   // POSIX paths are already UTF-8
+#endif
+}
+
+// Converts a path back to UTF-8 for messages.
+std::string pathToUtf8(const std::filesystem::path& p)
+{
+#ifdef _WIN32
+    const std::wstring wide = p.wstring();
+    if (wide.empty())
+        return std::string();
+
+    const int len = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                          static_cast<int>(wide.size()),
+                                          nullptr, 0, nullptr, nullptr);
+    if (len <= 0)
+        return std::string();
+
+    std::string out(static_cast<std::size_t>(len), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                          out.data(), len, nullptr, nullptr);
+    return out;
+#else
+    return p.string();
+#endif
 }
 
 } // namespace
@@ -362,14 +417,14 @@ bool savePresetFile(const std::string& path,
 {
     try
     {
-        const std::filesystem::path p(path);
+        const std::filesystem::path p = pathFromUtf8(path);
         if (p.has_parent_path())
             std::filesystem::create_directories(p.parent_path());
 
         std::ofstream out(p, std::ios::binary | std::ios::trunc);
         if (!out)
         {
-            if (error) *error = "cannot open file for writing";
+            if (error) *error = "cannot open file for writing: " + pathToUtf8(p);
             return false;
         }
 
@@ -377,7 +432,7 @@ bool savePresetFile(const std::string& path,
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
         if (!out)
         {
-            if (error) *error = "write failed";
+            if (error) *error = "write failed: " + pathToUtf8(p);
             return false;
         }
         return true;
@@ -391,22 +446,24 @@ bool savePresetFile(const std::string& path,
 
 PresetLoadResult loadPresetFile(const std::string& path)
 {
+    const std::filesystem::path p = pathFromUtf8(path);
+
     std::string stem = "preset";
     try
     {
-        stem = std::filesystem::path(path).stem().string();
+        stem = pathToUtf8(p.stem());
     }
     catch (...)
     {
         // keep the fallback
     }
 
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(p, std::ios::binary);
     if (!in)
     {
         PresetLoadResult res;
         res.ok    = false;
-        res.error = "cannot open file: " + path;
+        res.error = "cannot open file: " + pathToUtf8(p);
         res.name  = stem;
         return res;
     }

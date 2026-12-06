@@ -281,6 +281,30 @@ int main()
         check(missing.name == "does_not_exist",
               "missing file still reports a usable name");
 
+        // A non-ASCII path must work end to end. On Windows, handing a UTF-8
+        // std::string straight to std::filesystem::path decodes it with the ANSI
+        // code page, which silently wrote the file under the wrong name ("铝件"
+        // became mojibake) while the load path then failed to find it.
+        const std::filesystem::path cjkFile = dir / "中文名称.ini";
+        const std::string cjkUtf8 = cjkFile.u8string();
+
+        std::string cjkErr;
+        const bool cjkSaved =
+            savePresetFile(cjkUtf8, original, "铝合金 6061 粗加工", &cjkErr);
+        check(cjkSaved, "a non-ASCII preset name saves");
+        if (!cjkSaved)
+            std::printf("    error: %s\n", cjkErr.c_str());
+
+        const PresetLoadResult cjkRes = loadPresetFile(cjkUtf8);
+        check(cjkRes.ok, "the non-ASCII preset loads back");
+        check(cjkRes.name == "铝合金 6061 粗加工",
+              "the non-ASCII NAME value survives the round trip");
+        checkNear(cjkRes.data.tool.diameter, 12.5, 1e-6,
+                  "fields survive a non-ASCII path");
+
+        // And the file really is on disk under the expected name.
+        check(std::filesystem::exists(cjkFile), "the file exists under its UTF-8 name");
+
         std::filesystem::remove_all(dir);
     }
 
