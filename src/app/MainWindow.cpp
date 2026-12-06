@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -29,6 +30,7 @@
 #include <QStatusBar>
 #include <QTextStream>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "app/GCodeHighlighter.h"
@@ -262,6 +264,9 @@ void MainWindow::buildUi()
 
         m_presetSave = new QPushButton(QStringLiteral("另存为..."), box);
         m_presetDelete = new QPushButton(QStringLiteral("删除"), box);
+        auto* m_presetOpenDir = new QPushButton(QStringLiteral("打开目录"), box);
+        m_presetOpenDir->setToolTip(
+            QStringLiteral("在资源管理器中打开预设文件夹，可以看到并手工编辑 .ini 文件。"));
 
         auto* row = new QHBoxLayout();
         row->addWidget(m_presetSave);
@@ -269,8 +274,16 @@ void MainWindow::buildUi()
 
         form->addRow(QStringLiteral("预设"), m_presetBox);
         form->addRow(QString(), row);
+        form->addRow(QString(), m_presetOpenDir);
 
         paramLayout->addWidget(box);
+
+        connect(m_presetOpenDir, &QPushButton::clicked, this, [this]()
+        {
+            const QString dir = presetDirectory();
+            QDir().mkpath(dir);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+        });
 
         // activated() fires when the USER picks an entry, including re-picking the one
     // already shown. currentIndexChanged() would not fire in that case, so a user
