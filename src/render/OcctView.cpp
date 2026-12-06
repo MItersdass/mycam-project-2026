@@ -8,6 +8,10 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+} // namespace
+
 namespace cam {
 
 ContourPreview::ContourPreview(QWidget* parent)
@@ -110,6 +114,47 @@ void ContourPreview::setAnnotatedToolpath(const AnnotatedToolpath& path)
         // A pure vertical move (plunge / retract) has no XY extent: skip it.
         if (d < 1e-9)
             continue;
+
+        // An arc move must be drawn as a curve. Adding only its endpoint would
+        // show a circular hole as a coarse polygon, which is exactly what the
+        // G02/G03 output was meant to avoid.
+        if (pp.isArc)
+        {
+            const double cx = pp.arc.center.x;
+            const double cy = pp.arc.center.y;
+
+            double a0 = std::atan2(prevQ.y() - cy, prevQ.x() - cx);
+            double a1 = std::atan2(q.y() - cy, q.x() - cx);
+
+            // Signed sweep in the arc's own direction.
+            double sweep = a1 - a0;
+            if (pp.arc.clockwise)
+            {
+                while (sweep > 0.0)         sweep -= 2.0 * kPi;
+                while (sweep <= -2.0 * kPi) sweep += 2.0 * kPi;
+            }
+            else
+            {
+                while (sweep < 0.0)         sweep += 2.0 * kPi;
+                while (sweep >= 2.0 * kPi)  sweep -= 2.0 * kPi;
+            }
+
+            const double radius = std::hypot(prevQ.x() - cx, prevQ.y() - cy);
+
+            // ~4 degrees per display segment: smooth at any zoom the preview uses.
+            const int steps = std::max(4, static_cast<int>(std::fabs(sweep) / (kPi / 45.0)));
+            for (int s = 1; s < steps; ++s)
+            {
+                const double a = a0 + sweep * s / steps;
+                m_path.append(QPointF(cx + radius * std::cos(a),
+                                      cy + radius * std::sin(a)));
+                m_segmentIsRapid.append(false);
+            }
+
+            m_path.append(q);
+            m_segmentIsRapid.append(false);
+            continue;
+        }
 
         m_path.append(q);
         m_segmentIsRapid.append(pp.motion == Motion::Rapid);
