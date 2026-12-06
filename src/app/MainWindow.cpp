@@ -73,6 +73,17 @@ QDoubleSpinBox* makeDoubleSpin(QWidget* parent, double min, double max,
     return box;
 }
 
+// std::string holding UTF-8 -> QString.
+//
+// Uses the explicit length rather than c_str(): QString::fromUtf8(const char*)
+// stops at the first embedded NUL and also assumes the buffer is a C string. All
+// text that crosses the Qt boundary in this file is UTF-8, never the local code
+// page, so this is the only conversion that may be used for it.
+QString utf8ToQString(const std::string& s)
+{
+    return QString::fromUtf8(s.data(), static_cast<int>(s.size()));
+}
+
 // Bounding box of a contour, grown by `margin` on every side.
 ValidationBounds contourBounds(const Contour& contour, double margin)
 {
@@ -940,50 +951,50 @@ QString MainWindow::presetPathFor(const QString& name) const
 
 PresetData MainWindow::currentPresetData() const
 {
-    PresetData data;
-    data.tool   = currentTool();
-    data.params = currentParams();
+    PresetData presetData;
+    presetData.tool   = currentTool();
+    presetData.params = currentParams();
 
     if (m_strategy && m_strategy->currentData().toInt() == 1)
-        data.strategy = cam::MachiningStrategy::Pocket;
+        presetData.strategy = cam::MachiningStrategy::Pocket;
     else
-        data.strategy = cam::MachiningStrategy::Contour;
+        presetData.strategy = cam::MachiningStrategy::Contour;
 
-    data.stepOverPercent = m_stepOver ? m_stepOver->value() : 70.0;
-    data.programNumber   = m_programNo ? m_programNo->value() : 1000;
-    data.useG54          = m_useG54 && m_useG54->isChecked();
-    return data;
+    presetData.stepOverPercent = m_stepOver ? m_stepOver->value() : 70.0;
+    presetData.programNumber   = m_programNo ? m_programNo->value() : 1000;
+    presetData.useG54          = m_useG54 && m_useG54->isChecked();
+    return presetData;
 }
 
-void MainWindow::applyPreset(const cam::PresetData& data)
+void MainWindow::applyPreset(const cam::PresetData& preset)
 {
     // Suppress the debounce timer while the widgets are being overwritten,
     // otherwise every setValue() would schedule a regeneration.
     m_suppressAutoUpdate = true;
 
-    if (m_toolDiameter) m_toolDiameter->setValue(data.tool.diameter);
-    if (m_toolNumber)   m_toolNumber->setValue(data.tool.number);
+    if (m_toolDiameter) m_toolDiameter->setValue(preset.tool.diameter);
+    if (m_toolNumber)   m_toolNumber->setValue(preset.tool.number);
 
-    if (m_feedRate)        m_feedRate->setValue(data.params.feedRate);
-    if (m_plungeFeed)      m_plungeFeed->setValue(data.params.plungeFeed);
-    if (m_spindleSpeed)    m_spindleSpeed->setValue(static_cast<int>(data.params.spindleSpeed));
-    if (m_safeZ)           m_safeZ->setValue(data.params.safeZ);
-    if (m_stockTopZ)       m_stockTopZ->setValue(data.params.stockTopZ);
-    if (m_finalZ)          m_finalZ->setValue(data.params.finalZ);
-    if (m_cutDepth)        m_cutDepth->setValue(data.params.cutDepth);
-    if (m_allowance)       m_allowance->setValue(data.params.radialAllowance);
+    if (m_feedRate)        m_feedRate->setValue(preset.params.feedRate);
+    if (m_plungeFeed)      m_plungeFeed->setValue(preset.params.plungeFeed);
+    if (m_spindleSpeed)    m_spindleSpeed->setValue(static_cast<int>(preset.params.spindleSpeed));
+    if (m_safeZ)           m_safeZ->setValue(preset.params.safeZ);
+    if (m_stockTopZ)       m_stockTopZ->setValue(preset.params.stockTopZ);
+    if (m_finalZ)          m_finalZ->setValue(preset.params.finalZ);
+    if (m_cutDepth)        m_cutDepth->setValue(preset.params.cutDepth);
+    if (m_allowance)       m_allowance->setValue(preset.params.radialAllowance);
 
-    if (m_climbMilling)    m_climbMilling->setChecked(data.params.climbMilling);
-    if (m_useG54)          m_useG54->setChecked(data.useG54);
-    if (m_useArcs)         m_useArcs->setChecked(data.params.useArcs);
-    if (m_continuous)      m_continuous->setChecked(data.params.continuousPocket);
+    if (m_climbMilling)    m_climbMilling->setChecked(preset.params.climbMilling);
+    if (m_useG54)          m_useG54->setChecked(preset.useG54);
+    if (m_useArcs)         m_useArcs->setChecked(preset.params.useArcs);
+    if (m_continuous)      m_continuous->setChecked(preset.params.continuousPocket);
 
     if (m_strategy)
-        m_strategy->setCurrentIndex(data.strategy == cam::MachiningStrategy::Pocket ? 1 : 0);
+        m_strategy->setCurrentIndex(preset.strategy == cam::MachiningStrategy::Pocket ? 1 : 0);
     if (m_stepOver)
-        m_stepOver->setValue(data.stepOverPercent);
+        m_stepOver->setValue(preset.stepOverPercent);
     if (m_programNo)
-        m_programNo->setValue(data.programNumber);
+        m_programNo->setValue(preset.programNumber);
 
     m_suppressAutoUpdate = false;
 
@@ -997,6 +1008,11 @@ void MainWindow::refreshPresetList()
         return;
 
     const QString previous = m_presetBox->currentData().toString();
+
+    // Repopulating fires currentIndexChanged; a preset must not be applied just
+    // because the list was rebuilt. The flag is read by onPresetSelected().
+    const bool wasSuppressed = m_suppressAutoUpdate;
+    m_suppressAutoUpdate = true;
 
     QSignalBlocker blocker(m_presetBox);
     m_presetBox->clear();
@@ -1018,21 +1034,33 @@ void MainWindow::refreshPresetList()
             const cam::PresetLoadResult res =
                 cam::loadPresetFile(dir.filePath(file).toUtf8().toStdString());
             if (res.ok && !res.name.empty())
-                label = QString::fromUtf8(res.name.c_str());
+                label = utf8ToQString(res.name);
 
             m_presetBox->addItem(label, name);
         }
     }
 
     // Restore the previous selection when it still exists.
+    //
+    // Done inside the blocker together with the repopulation, so restoring the
+    // index does not re-apply the preset: the user's current parameter values
+    // must survive a save or delete elsewhere in the list.
     const int idx = m_presetBox->findData(previous);
     if (idx >= 0)
         m_presetBox->setCurrentIndex(idx);
+
+    m_suppressAutoUpdate = wasSuppressed;
 }
 
 void MainWindow::onPresetSelected(int index)
 {
     if (index < 0 || !m_presetBox)
+        return;
+
+    // A refresh of the list can land here while the application is starting up;
+    // applying a preset at that point would silently overwrite the defaults the
+    // user is about to edit.
+    if (m_suppressAutoUpdate)
         return;
 
     const QString stem = m_presetBox->currentData().toString();
@@ -1051,7 +1079,7 @@ void MainWindow::onPresetSelected(int index)
     {
         QMessageBox::warning(this, QStringLiteral("读取失败"),
                              QStringLiteral("无法读取预设：%1\n%2")
-                                 .arg(path, QString::fromUtf8(res.error.c_str())));
+                                 .arg(path, utf8ToQString(res.error)));
         return;
     }
 
@@ -1061,7 +1089,7 @@ void MainWindow::onPresetSelected(int index)
     {
         QStringList lines;
         for (const std::string& w : res.warnings)
-            lines << QString::fromUtf8(w.c_str());
+            lines << utf8ToQString(w);
 
         QMessageBox::information(this, QStringLiteral("预设已载入，但有问题"),
                                  QStringLiteral("以下内容被修正或忽略：\n\n%1")
@@ -1069,7 +1097,7 @@ void MainWindow::onPresetSelected(int index)
     }
 
     statusBar()->showMessage(
-        QStringLiteral("已载入预设：%1").arg(QString::fromUtf8(res.name.c_str())), 5000);
+        QStringLiteral("已载入预设：%1").arg(utf8ToQString(res.name)), 5000);
 }
 
 void MainWindow::onPresetSaveAs()
@@ -1103,13 +1131,13 @@ void MainWindow::onPresetSaveAs()
     }
 
     std::string error;
-    const cam::PresetData data = currentPresetData();
-    if (!cam::savePresetFile(path.toUtf8().toStdString(), data,
+    const cam::PresetData presetData = currentPresetData();
+    if (!cam::savePresetFile(path.toUtf8().toStdString(), presetData,
                            trimmed.toUtf8().toStdString(), &error))
     {
         QMessageBox::critical(this, QStringLiteral("保存失败"),
                               QStringLiteral("无法写入 %1\n%2")
-                                  .arg(path, QString::fromUtf8(error.c_str())));
+                                  .arg(path, utf8ToQString(error)));
         return;
     }
 
