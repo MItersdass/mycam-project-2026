@@ -182,8 +182,55 @@ std::vector<Contour> ContourToolpath::subtractIslands(const Contour&            
             result.push_back(piece);
     }
 
-    sortByAreaDesc(result);
-    return result;
+    // Order the fragments so the cutter visits them in the shortest hop order.
+    //
+    // A single offset loop cut by four holes arrives as four fragments whose
+    // order from Clipper2 is arbitrary. Emitting them in that order makes the
+    // transition between two fragments cross the part, which shows up in the
+    // preview as a diagonal line and in G-code as a full-width cut at depth.
+    //
+    // Greedy nearest-neighbour from the first fragment: cheap, deterministic,
+    // and good enough because the fragments of one loop are seconds apart at
+    // worst.
+    std::vector<Contour> ordered;
+    ordered.reserve(result.size());
+
+    if (!result.empty())
+    {
+        ordered.push_back(result.front());
+        result.erase(result.begin());
+
+        while (!result.empty())
+        {
+            const Point2& tail = ordered.back().back();
+
+            std::size_t best = 0;
+            double bestDist = 1e18;
+
+            for (std::size_t i = 0; i < result.size(); ++i)
+            {
+                // Distance from where the cutter is to either end of the candidate.
+                const double dHead = length(result[i].front() - tail);
+                const double dTail = length(result[i].back()  - tail);
+                const double d = std::min(dHead, dTail);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = i;
+                }
+            }
+
+            // Enter the chosen fragment from whichever end is closer.
+            Contour chosen = result[best];
+            if (length(chosen.back() - tail) < length(chosen.front() - tail))
+                std::reverse(chosen.begin(), chosen.end());
+
+            ordered.push_back(chosen);
+            result.erase(result.begin() + static_cast<std::ptrdiff_t>(best));
+        }
+    }
+
+    return ordered;
 }
 
 bool ContourToolpath::hasClipper2()
@@ -886,7 +933,12 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
     }
 
     // Concentric loops, each clipped against the islands.
-    std::vector<Contour> pieces;
+    //
+    // Kept grouped per loop: all fragments of one offset loop are contiguous in
+    // the outer vector. That grouping is what keeps the cutter on one loop until
+    // it is finished - a flat list would let the ordering mix fragments of
+    // different loops, which turns every transition into a cut across the pocket.
+    std::vector<std::vector<Contour>> loopsWithPieces;
 
     // The first loop may itself split into several pieces (for example when the
     // pocket is a thin ring around an island).
@@ -903,11 +955,11 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
         // True boolean difference: the loop is cut open where it meets an
         // island and the remaining pieces are returned.
         const std::vector<Contour> clipped = subtractIslands(loop, inflatedIslands);
-        pieces.insert(pieces.end(), clipped.begin(), clipped.end());
 #else
         const std::vector<Contour> clipped = clipLoopAgainstIslands(loop, inflatedIslands);
-        pieces.insert(pieces.end(), clipped.begin(), clipped.end());
 #endif
+        if (!clipped.empty())
+            loopsWithPieces.push_back(clipped);
     }
 
     // Further loops step inward from the OUTERMOST first loop.
@@ -928,10 +980,11 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
 #else
         const std::vector<Contour> clipped = clipLoopAgainstIslands(cur, inflatedIslands);
 #endif
-        pieces.insert(pieces.end(), clipped.begin(), clipped.end());
+        if (!clipped.empty())
+            loopsWithPieces.push_back(clipped);
     }
 
-    if (pieces.empty())
+    if (loopsWithPieces.empty())
     {
         out.error = "every pocket loop is blocked by the islands";
         return out;
@@ -944,100 +997,114 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
         out.annotated.push_back(PathPoint{Point3{x, y, z}, motion});
     };
 
-    // Order the pieces so consecutive ones are close together. Concentric loops
-    // from outermost to innermost are already a good order; the split pieces of
-    // one loop share a radius, so order each radius by its first point.
-    //
-    // This keeps the connecting move short, which matters because the connection
-    // is a feed move through already-cleared material.
-    std::stable_sort(pieces.begin(), pieces.end(),
-                     [](const Contour& a, const Contour& b)
-                     {
-                         return std::fabs(signedArea2(a)) > std::fabs(signedArea2(b));
-                     });
+    int pieceCount = 0;
+    for (const auto& group : loopsWithPieces)
+        pieceCount += static_cast<int>(group.size());
 
     for (double z : levels)
     {
         bool   firstPiece = true;
-        Point2 previousEnd{0.0, 0.0};
+        Point2 cursor{0.0, 0.0};
 
-        for (const Contour& rawPiece : pieces)
+        for (const std::vector<Contour>& group : loopsWithPieces)
         {
-            if (rawPiece.size() < 3)
-                continue;
-
-            // Rotate the loop so it STARTS at the vertex nearest to where the
-            // previous sub-path ended.
-            //
-            // Clipper2 returns each offset loop starting at an arbitrary vertex,
-            // so without this the move from one loop to the next has to cross the
-            // pocket diagonally - visibly a line straight through the part, and a
-            // full-width cut through material that has not been cleared yet.
-            // Aligning the start points turns that move into a short step over.
-            Contour piece = rawPiece;
-            if (!firstPiece && params.continuousPocket)
+            // Visit the fragments of THIS loop in the order that keeps the hops
+            // shortest, starting from wherever the cutter currently is. Fragments
+            // of one loop are a step over apart, so after this the transition
+            // between loops is a short move instead of a cut across the pocket.
+            std::vector<Contour> pending;
+            pending.reserve(group.size());
+            for (const Contour& c : group)
             {
-                std::size_t best = 0;
+                if (c.size() >= 3)
+                    pending.push_back(c);
+            }
+
+            while (!pending.empty())
+            {
+                // Pick the fragment whose nearest vertex is closest to the cursor.
+                std::size_t bestIdx = 0;
+                std::size_t bestVertex = 0;
                 double bestDist = 1e18;
-                for (std::size_t i = 0; i < piece.size(); ++i)
+
+                if (firstPiece)
                 {
-                    const double d = length(piece[i] - previousEnd);
-                    if (d < bestDist)
+                    // No cursor yet: start from the largest fragment, entered at
+                    // its first vertex.
+                    double bestArea = -1.0;
+                    for (std::size_t i = 0; i < pending.size(); ++i)
                     {
-                        bestDist = d;
-                        best = i;
+                        const double a = std::fabs(signedArea2(pending[i]));
+                        if (a > bestArea)
+                        {
+                            bestArea = a;
+                            bestIdx = i;
+                        }
+                    }
+                    bestVertex = 0;
+                }
+                else
+                {
+                    for (std::size_t i = 0; i < pending.size(); ++i)
+                    {
+                        for (std::size_t v = 0; v < pending[i].size(); ++v)
+                        {
+                            const double d = length(pending[i][v] - cursor);
+                            if (d < bestDist)
+                            {
+                                bestDist = d;
+                                bestIdx = i;
+                                bestVertex = v;
+                            }
+                        }
                     }
                 }
-                if (best != 0)
-                    std::rotate(piece.begin(), piece.begin() + static_cast<std::ptrdiff_t>(best),
+
+                Contour piece = pending[bestIdx];
+                pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(bestIdx));
+
+                if (bestVertex != 0)
+                    std::rotate(piece.begin(),
+                                piece.begin() + static_cast<std::ptrdiff_t>(bestVertex),
                                 piece.end());
-            }
 
-            const Point2 start = piece.front();
-            const std::size_t m = piece.size();
+                const Point2 start = piece.front();
+                const std::size_t m = piece.size();
 
-            if (firstPiece || !params.continuousPocket)
-            {
-                // Fresh entry: rapid above the start, then plunge.
-                add(start.x, start.y, rapidZ, Motion::Rapid);
-                add(start.x, start.y, z, Motion::Plunge);
-                firstPiece = false;
-            }
-            else
-            {
-                // Continuous: stay at depth and feed straight to the next loop.
-                //
-                // The distance between two adjacent loops is the step over, which
-                // is at most the tool diameter, so the cutter is never asked to
-                // cross uncleared material wider than itself. Every Z level starts
-                // a new entry, so no long skip ever happens at depth.
+                if (firstPiece || !params.continuousPocket)
+                {
+                    // Fresh entry: rapid above the start, then plunge.
+                    add(start.x, start.y, rapidZ, Motion::Rapid);
+                    add(start.x, start.y, z, Motion::Plunge);
+                    firstPiece = false;
+                }
+                else
+                {
+                    // Continuous: stay at depth and feed to the next fragment.
+                    add(start.x, start.y, z, Motion::Cut);
+                }
+
+                for (std::size_t i = 1; i < m; ++i)
+                    add(piece[i].x, piece[i].y, z, Motion::Cut);
+
+                // Close the sub-path back to its own start.
                 add(start.x, start.y, z, Motion::Cut);
+
+                cursor = start;
+
+                if (!params.continuousPocket)
+                    add(start.x, start.y, rapidZ, Motion::Rapid);
             }
-
-            for (std::size_t i = 1; i < m; ++i)
-                add(piece[i].x, piece[i].y, z, Motion::Cut);
-
-            // Close the sub-path back to its own start.
-            add(start.x, start.y, z, Motion::Cut);
-
-            // Remember where the cutter ends up, so the next loop can be rotated
-            // to start as close to here as possible.
-            previousEnd = start;
-
-            if (!params.continuousPocket)
-                add(start.x, start.y, rapidZ, Motion::Rapid);
         }
 
         // One retract per level in continuous mode.
-        if (params.continuousPocket && !pieces.empty())
-        {
-            add(previousEnd.x, previousEnd.y, rapidZ, Motion::Rapid);
-        }
+        if (params.continuousPocket && !firstPiece)
+            add(cursor.x, cursor.y, rapidZ, Motion::Rapid);
     }
 
     out.ok         = true;
     out.passes     = static_cast<int>(levels.size());
-    out.contours   = static_cast<int>(pieces.size());
+    out.contours   = pieceCount;
     out.emptyHoles = 0;
     return out;
 }
