@@ -453,30 +453,23 @@ ToolpathResult ContourToolpath::generate(const Contour&         contour,
         arcs = findArcs(flat, opts);
     }
 
-    // Maps a centre-path index to the arc that ENDS at it, if any.
+    // Maps an index to the arc span that STARTS at it, if any.
     // findArcs() returns spans over the closed polyline (indices 0..m), where
     // index m is the closing point equal to index 0.
-    auto arcEndingAt = [&arcs](std::size_t idx) -> const ArcSpan*
+    auto arcStartingAt = [&arcs](std::size_t idx) -> const ArcSpan*
     {
         for (const ArcSpan& s : arcs)
         {
-            if (s.end == idx)
+            if (s.begin == idx)
                 return &s;
         }
         return nullptr;
     };
 
-    // True when `idx` lies strictly INSIDE an accepted arc span. Those points are
-    // consumed by the G02/G03 that ends the span, so they must not be emitted as
-    // separate G01 blocks.
-    auto insideArc = [&arcs](std::size_t idx) -> bool
+    // Point on the closed centre path for index k in [0, m].
+    auto pointAt = [&centerPath, &start, m](std::size_t k) -> Point2
     {
-        for (const ArcSpan& s : arcs)
-        {
-            if (idx > s.begin && idx < s.end)
-                return true;
-        }
-        return false;
+        return (k < m) ? centerPath[k] : start;
     };
 
     for (double z : levels)
@@ -491,30 +484,32 @@ ToolpathResult ContourToolpath::generate(const Contour&         contour,
         // 2) 下刀到当前层
         add(start.x, start.y, z, Motion::Plunge);
 
-        // 3) 沿轮廓走一圈（从第 1 个点开始，依次连到末尾）
-        for (std::size_t i = 1; i < m; ++i)
+        // 3) 走一圈：遇到圆弧 span 就整段输出成一条 G02/G03，其余点逐段输出。
+        //
+        // Walking by span start (rather than checking every index for "is this
+        // the last point of an arc") handles the common cases directly:
+        //   - one span covering the whole loop (a circular hole -> two half arcs)
+        //   - several spans separated by straight edges
+        //   - the loop starting or ending in the middle of a straight edge
+        std::size_t k = 0;
+        while (k < m)
         {
-            if (insideArc(i))
-                continue;   // carried by the arc block that ends the span
+            if (const ArcSpan* s = arcStartingAt(k))
+            {
+                const std::size_t endIdx = s->end;
+                const Point2 endPt = pointAt(endIdx);
+                addArc(endPt.x, endPt.y, z, Motion::Cut, s->center, s->clockwise);
+                k = endIdx;
+                continue;
+            }
 
-            if (const ArcSpan* s = arcEndingAt(i))
-                addArc(centerPath[i].x, centerPath[i].y, z, Motion::Cut, s->center, s->clockwise);
-            else
-                add(centerPath[i].x, centerPath[i].y, z, Motion::Cut);
+            const std::size_t next = k + 1;
+            const Point2 p = pointAt(next);
+            add(p.x, p.y, z, Motion::Cut);
+            k = next;
         }
 
-        // 4) 回到起点闭合
-        if (insideArc(m))
-        {
-            // the closing point is inside an arc: nothing to add, the arc already
-            // ended the loop
-        }
-        else if (const ArcSpan* s = arcEndingAt(m))
-            addArc(start.x, start.y, z, Motion::Cut, s->center, s->clockwise);
-        else
-            add(start.x, start.y, z, Motion::Cut);
-
-        // 5) 抬刀回安全高度
+        // 4) 抬刀回安全高度
         add(start.x, start.y, rapidZ, Motion::Rapid);
     }
 

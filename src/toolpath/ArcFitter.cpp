@@ -67,6 +67,10 @@ std::vector<ArcSpan> findArcs(const std::vector<Point3>& points,
     // radius is a polygon (rectangle corners), not an arc.
     constexpr double kMaxChordToRadius = 1.2;   // a hexagon-ish limit
 
+    // Polygon-offset jitter is proportional to the radius, so the radial test
+    // window is widened to this fraction of it (see the extension loop below).
+    constexpr double kRelativeTolerance = 0.002;   // 0.2 % of the radius
+
     std::size_t i = 0;
     while (i + 2 < n)
     {
@@ -112,6 +116,20 @@ std::vector<ArcSpan> findArcs(const std::vector<Point3>& points,
         const bool clockwise = firstTurn < 0.0;
 
         // Extend while points stay on the circle.
+        //
+        // The tolerance has to absorb the numeric jitter that a polygon offset
+        // leaves behind. Offsetting a discretised circle with Clipper2 moves each
+        // vertex along its own miter direction, so the resulting radii differ by
+        // a few micrometres even for a perfect input circle: on a 32-segment
+        // circle of radius 13 the spread reaches ~0.007 mm. A fixed 0.002 mm
+        // window therefore chops the run into unrelated fragments.
+        //
+        // The effective window is the larger of the requested tolerance and a
+        // small fraction of the radius. The fraction is small enough that a real
+        // polygon (whose corners deviate by percent-level amounts) is still
+        // rejected by the chord/radius gate above.
+        const double effectiveTol = std::max(tol, radius * kRelativeTolerance);
+
         std::size_t j = i + 2;
         while (j + 1 < n)
         {
@@ -120,7 +138,7 @@ std::vector<ArcSpan> findArcs(const std::vector<Point3>& points,
             // Radial deviation test: the only geometric requirement. Direction
             // consistency is enforced later by the sweep accumulation, which
             // rejects a run whose angles do not advance monotonically.
-            if (std::fabs(length(q - center) - radius) > tol)
+            if (std::fabs(length(q - center) - radius) > effectiveTol)
                 break;
 
             ++j;
@@ -160,14 +178,52 @@ std::vector<ArcSpan> findArcs(const std::vector<Point3>& points,
             sweep >= kMinSweepDeg &&
             monotonic)
         {
-            ArcSpan span;
-            span.begin        = i;
-            span.end          = j;
-            span.center       = center;
-            span.radius       = radius;
-            span.clockwise    = clockwise;
-            span.sweepDegrees = sweep;
-            arcs.push_back(span);
+            // Fanuc (and every other control) cannot express an arc of 180 degrees
+            // or more in a single G02/G03 block: from start and end alone, plus the
+            // centre, the sense of travel is ambiguous past a half turn, and a
+            // full turn has start == end, which is not a valid arc at all.
+            //
+            // So a long sweep is split into chunks of at most maxSweepDegrees by
+            // cutting the accepted run into consecutive sub-runs. Each chunk keeps
+            // the same centre; only the endpoints change.
+            const double maxSweep = std::clamp(options.maxSweepDegrees, 1.0, 179.9);
+
+            std::size_t chunkStart = i;
+            double chunkSweep = 0.0;
+            double prevAngle2 = a0;
+
+            for (std::size_t k = i + 1; k <= j; ++k)
+            {
+                const Point2 pk{points[k].x, points[k].y};
+                const double ak = std::atan2(pk.y - center.y, pk.x - center.x);
+                const double step = std::atan2(std::sin(ak - prevAngle2),
+                                               std::cos(ak - prevAngle2));
+                chunkSweep += std::fabs(toDegrees(step));
+                prevAngle2 = ak;
+
+                const bool lastPoint = (k == j);
+                if (chunkSweep >= maxSweep || lastPoint)
+                {
+                    // A trailing sliver smaller than kMinSweepDeg is folded into
+                    // the previous chunk instead of being emitted on its own.
+                    if (chunkSweep >= kMinSweepDeg ||
+                        arcs.empty() ||
+                        arcs.back().end != chunkStart)
+                    {
+                        ArcSpan part;
+                        part.begin        = chunkStart;
+                        part.end          = k;
+                        part.center       = center;
+                        part.radius       = radius;
+                        part.clockwise    = clockwise;
+                        part.sweepDegrees = chunkSweep;
+                        arcs.push_back(part);
+                    }
+
+                    chunkStart = k;
+                    chunkSweep = 0.0;
+                }
+            }
 
             i = j;   // continue after the accepted run
         }

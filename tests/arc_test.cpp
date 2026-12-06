@@ -218,6 +218,37 @@ int main()
               linear.find("G03 ") == std::string::npos,
               "useArcs=false produces no G02/G03");
 
+        // The arc blocks must be FEW, not one per discretisation vertex. An
+        // earlier defect emitted a bogus arc for every other point of the circle,
+        // which still "contained G03" and so passed a looser check.
+        //
+        // A full circle costs exactly two half-turn moves per Z pass, so the
+        // expected count is 2 * (number of Z levels). Note res.passes is the SUM
+        // over the outer contour and the hole, which is why the level count is
+        // recomputed here rather than derived from it.
+        auto countWord = [](const std::string& text, const std::string& word)
+        {
+            int n = 0;
+            for (std::size_t i = 0; i + word.size() <= text.size(); ++i)
+                if (text.compare(i, word.size(), word) == 0)
+                    ++n;
+            return n;
+        };
+
+        const std::vector<double> levels = planZLevels(mp);
+        const int g03Count = countWord(withArcs, "G03");
+        const int g02Count = countWord(withArcs, "G02");
+        const int expected = 2 * static_cast<int>(levels.size());
+
+        std::printf("    G02=%d G03=%d (expected %d arc blocks for %zu Z levels)\n",
+                    g02Count, g03Count, expected, levels.size());
+
+        check(g03Count + g02Count == expected,
+              "a circular hole costs exactly two half-turn arcs per Z pass");
+        check(static_cast<std::size_t>(countWord(linear, "G01")) >
+              static_cast<std::size_t>(g03Count + g02Count),
+              "the linear version needs many more blocks than the arc version");
+
         std::printf("    arc G-code: %zu lines, linear G-code: %zu lines\n",
                     static_cast<std::size_t>(std::count(withArcs.begin(), withArcs.end(), '\n')),
                     static_cast<std::size_t>(std::count(linear.begin(), linear.end(), '\n')));
