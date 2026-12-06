@@ -41,14 +41,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # The windows-2022 image ships with the VS 2022 build tools already on PATH,
-      # so no msvc-dev-cmd step is needed. (That action only publishes Node.js 20
-      # builds, which GitHub now warns about.)
-      - name: Show toolchain versions
+      # cl.exe is NOT on PATH in a default runner shell, but it does not need to
+      # be: CMake with the "Visual Studio 17 2022" generator drives MSBuild, which
+      # locates the MSVC toolset itself. Only non-MSVC generators (Ninja) would
+      # need the MSVC environment, so this workflow does not load it.
+      - name: Show CMake version
         shell: pwsh
-        run: |
-          cmake --version
-          cl 2>&1 | Select-Object -First 2
+        run: cmake --version
 
       - name: Configure tests
         shell: pwsh
