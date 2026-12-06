@@ -97,7 +97,14 @@ void ContourPreview::setAnnotatedToolpath(const AnnotatedToolpath& path)
 
     // Collapse consecutive duplicate XY positions so the preview does not show
     // vertical plunge/retract moves as stacked points.
+    //
+    // m_segmentIsRapid is kept at exactly the same length as m_path, holding for
+    // each point whether the move that REACHED it was a rapid. The first point
+    // has no incoming move and is marked false. Keeping the two arrays in step is
+    // what makes the drawing loop below able to look up m_segmentIsRapid[i]
+    // directly; an off-by-one here silently paints rapids as if they were cuts.
     m_path.append(QPointF(path.front().pos.x, path.front().pos.y));
+    m_segmentIsRapid.append(false);
 
     for (std::size_t i = 0; i < path.size(); ++i)
     {
@@ -359,8 +366,10 @@ void ContourPreview::paintEvent(QPaintEvent* /*event*/)
 
         for (int i = 1; i < m_path.size(); ++i)
         {
-            const bool isRapid = (i - 1) < m_segmentIsRapid.size()
-                                     ? m_segmentIsRapid[i - 1]
+            // m_segmentIsRapid is index-aligned with m_path, so the flag for the
+            // segment entering point i lives at i.
+            const bool isRapid = (i < m_segmentIsRapid.size())
+                                     ? m_segmentIsRapid[i]
                                      : false;
 
             if (isRapid && !m_rapidsVisible)
