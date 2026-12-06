@@ -272,8 +272,12 @@ void MainWindow::buildUi()
 
         paramLayout->addWidget(box);
 
-        connect(m_presetBox, &QComboBox::currentIndexChanged,
-                this, &MainWindow::onPresetSelected);
+        // activated() fires when the USER picks an entry, including re-picking the one
+    // already shown. currentIndexChanged() would not fire in that case, so a user
+    // who edited the parameters after loading a preset could not restore them by
+    // selecting the same preset again - which is exactly the common case.
+    connect(m_presetBox, &QComboBox::activated,
+            this, &MainWindow::onPresetSelected);
         connect(m_presetSave, &QPushButton::clicked,
                 this, &MainWindow::onPresetSaveAs);
         connect(m_presetDelete, &QPushButton::clicked,
