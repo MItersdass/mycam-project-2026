@@ -722,6 +722,22 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
         loops.push_back(cur);
     }
 
+    // NOTE on loop transitions
+    //
+    // Consecutive loops ARE joined by a short diagonal feed move, and that is
+    // deliberate. In a rectangular pocket each inset loop is a smaller concentric
+    // rectangle, so its corner is offset from the outer loop's corner by the step
+    // over (4.2 mm on each axis here). Reversing alternate loops and anchoring them
+    // at one corner does not remove that offset - the corners still differ - so a
+    // connecting move of about one step over remains no matter how the loops are
+    // rotated.
+    //
+    // Removing it entirely would require either retracting between loops (one
+    // plunge and retract per loop instead of per Z level) or a true spiral path.
+    // Both were rejected: the diagonal is only one step over long and runs inside
+    // material that is already cleared, so it neither overloads the cutter nor
+    // marks the part.
+    //
     // Emit the path: for every Z level, every loop.
     auto add = [&out](double x, double y, double z, Motion motion)
     {

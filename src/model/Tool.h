@@ -251,6 +251,7 @@ struct MachiningParams
     // apart - never more than the tool diameter - so the cutter cannot be asked
     // to cross uncleared material wider than itself.
     bool continuousPocket = true;
+
 };
 
 // ---------------------------------------------------------------------------
