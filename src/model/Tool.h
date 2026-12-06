@@ -60,11 +60,29 @@ enum class Motion
     Cut       // G01 in XY at the cutting feed
 };
 
+// Shape of the move that REACHES a toolpath point.
+//
+// Linear is the default and covers almost everything. Arc is used when a run of
+// points describes a circular arc accurately enough to be worth emitting as
+// G02/G03: a 32-segment circle becomes a single line of G-code, the machine runs
+// at constant feed, and the surface has no faceting.
+//
+// An arc is stored the way G-code stores it: the point's own `pos` is the arc
+// END and `center` is the arc centre in X,Y. The tool travels from the PREVIOUS
+// point to this one. `clockwise` selects G02 (true) or G03 (false).
+struct ArcSpec
+{
+    Point2 center{0.0, 0.0};
+    bool   clockwise = false;
+};
+
 // One toolpath point together with the motion that reaches it.
 struct PathPoint
 {
-    Point3 pos;
-    Motion motion = Motion::Cut;
+    Point3  pos;
+    Motion  motion = Motion::Cut;
+    bool    isArc  = false;   // when true, `arc` describes the move into `pos`
+    ArcSpec arc;
 };
 
 // A toolpath with motion types, used by the preview.
@@ -214,6 +232,13 @@ struct MachiningParams
     // If > 0, the cutter is kept this far from the contour on top of the
     // tool radius (roughing allowance). Usually 0 for a finish pass.
     double radialAllowance = 0.0; // mm
+
+    // ---- arc output ----
+
+    // Emit G02/G03 for runs of points that lie on a circle within arcTolerance,
+    // instead of one G01 per segment. Turns a discretised hole into one block.
+    bool   useArcs      = true;
+    double arcTolerance = 0.002; // mm, max deviation allowed by a fitted arc
 };
 
 // ---------------------------------------------------------------------------

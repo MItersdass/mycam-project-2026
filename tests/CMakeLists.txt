@@ -43,6 +43,7 @@ set(CLIPPER2_SOURCES
 
 set(CORE_SOURCES
     ${PROJECT_ROOT}/src/toolpath/ContourToolpath.cpp
+    ${PROJECT_ROOT}/src/toolpath/ArcFitter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
 )
@@ -95,6 +96,12 @@ add_executable(pocket_test pocket_test.cpp ${CORE_SOURCES})
 cam_setup_target(pocket_test)
 
 # ---------------------------------------------------------------------------
+# 3. Arc recognition and G02/G03 output
+# ---------------------------------------------------------------------------
+add_executable(arc_test arc_test.cpp ${CORE_SOURCES})
+cam_setup_target(arc_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -106,3 +113,4 @@ cam_setup_target(offset_stress)
 enable_testing()
 add_test(NAME cam_test    COMMAND cam_test)
 add_test(NAME pocket_test COMMAND pocket_test)
+add_test(NAME arc_test    COMMAND arc_test)

@@ -206,6 +206,25 @@ std::string GCodeWriter::build(const AnnotatedToolpath& path,
         case Motion::Cut:
         default:
         {
+            if (pp.isArc && changedXY)
+            {
+                // G02 (clockwise) / G03 (counter-clockwise) with the arc centre
+                // given as an I/J offset FROM THE START POINT, which is what
+                // Fanuc expects in absolute (G90) mode.
+                const double arcI = pp.arc.center.x - prev.x;
+                const double arcJ = pp.arc.center.y - prev.y;
+
+                std::ostringstream os;
+                os << (pp.arc.clockwise ? "G02" : "G03")
+                   << " X" << coord(p.x) << " Y" << coord(p.y);
+                if (changedZ)
+                    os << " Z" << coord(p.z);
+                os << " I" << coord(arcI) << " J" << coord(arcJ)
+                   << " F" << coord(params.feedRate);
+                appendBlock(out, lineNo, options, os.str());
+                break;
+            }
+
             std::ostringstream os;
             os << "G01 X" << coord(p.x) << " Y" << coord(p.y);
             if (changedZ)

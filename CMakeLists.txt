@@ -171,6 +171,8 @@ list(APPEND APP_SOURCES
     src/model/Tool.h
     src/toolpath/ContourToolpath.cpp
     src/toolpath/ContourToolpath.h
+    src/toolpath/ArcFitter.cpp
+    src/toolpath/ArcFitter.h
     src/gcode/GCodeWriter.cpp
     src/gcode/GCodeWriter.h
     src/gcode/GCodeValidator.cpp

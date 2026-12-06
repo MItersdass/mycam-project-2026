@@ -201,8 +201,16 @@ void MainWindow::buildUi()
         m_stepOver = makeDoubleSpin(box, 20.0, 100.0, 5.0, 0, QStringLiteral(" % 直径"));
         m_stepOver->setValue(70.0);
 
+        m_useArcs = new QCheckBox(QStringLiteral("圆孔用 G02/G03 圆弧输出"), box);
+        m_useArcs->setChecked(true);
+        m_useArcs->setToolTip(
+            QStringLiteral("把离散成折线的圆孔识别为圆弧，输出 G02/G03。\n"
+                           "G 代码更短，机床走圆弧更平滑。\n"
+                           "关闭后按折线逐段输出 G01。"));
+
         form->addRow(QStringLiteral("方式"), m_strategy);
         form->addRow(QStringLiteral("步距"), m_stepOver);
+        form->addRow(QString(), m_useArcs);
 
         paramLayout->addWidget(box);
 
@@ -359,6 +367,14 @@ void MainWindow::connectAutoUpdate()
         connect(m_strategy, &QComboBox::currentIndexChanged,
                 this, &MainWindow::scheduleRegenerate);
     }
+
+    // Arc output changes the G-code text (and the annotated path), so it must
+    // regenerate as well.
+    if (m_useArcs)
+    {
+        connect(m_useArcs, &QCheckBox::toggled,
+                this, &MainWindow::scheduleRegenerate);
+    }
 }
 
 void MainWindow::scheduleRegenerate()
@@ -470,6 +486,7 @@ MachiningParams MainWindow::currentParams() const
     params.cutDepth        = m_cutDepth->value();
     params.radialAllowance = m_allowance->value();
     params.climbMilling    = m_climbMilling->isChecked();
+    params.useArcs         = m_useArcs ? m_useArcs->isChecked() : false;
     return params;
 }
 

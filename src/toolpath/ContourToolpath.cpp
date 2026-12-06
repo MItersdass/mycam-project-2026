@@ -1,4 +1,5 @@
 #include "toolpath/ContourToolpath.h"
+#include "toolpath/ArcFitter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -417,7 +418,66 @@ ToolpathResult ContourToolpath::generate(const Contour&         contour,
         result.annotated.push_back(PathPoint{Point3{x, y, z}, motion});
     };
 
+    // Same as add(), but marks the move into this point as an arc so the G-code
+    // writer can emit G02/G03 instead of a run of G01 blocks.
+    auto addArc = [&result](double x, double y, double z, Motion motion,
+                            const Point2& center, bool clockwise)
+    {
+        result.points.push_back(Point3{x, y, z});
+
+        PathPoint p;
+        p.pos       = Point3{x, y, z};
+        p.motion    = motion;
+        p.isArc     = true;
+        p.arc.center    = center;
+        p.arc.clockwise = clockwise;
+        result.annotated.push_back(p);
+    };
+
     bool firstPass = true;
+
+    // Recognise circular runs once per layer: the same contour geometry repeats
+    // on every Z level, so the fit only has to be done a single time.
+    std::vector<ArcSpan> arcs;
+    if (params.useArcs && m >= 4)
+    {
+        // Fit directly on the 2D centre path; the fit is independent of Z.
+        std::vector<Point3> flat;
+        flat.reserve(m + 1);
+        for (const Point2& p : centerPath)
+            flat.push_back(Point3{p.x, p.y, 0.0});
+        flat.push_back(Point3{start.x, start.y, 0.0});   // closing point
+
+        ArcFitOptions opts;
+        opts.tolerance = std::max(params.arcTolerance, 1e-6);
+        arcs = findArcs(flat, opts);
+    }
+
+    // Maps a centre-path index to the arc that ENDS at it, if any.
+    // findArcs() returns spans over the closed polyline (indices 0..m), where
+    // index m is the closing point equal to index 0.
+    auto arcEndingAt = [&arcs](std::size_t idx) -> const ArcSpan*
+    {
+        for (const ArcSpan& s : arcs)
+        {
+            if (s.end == idx)
+                return &s;
+        }
+        return nullptr;
+    };
+
+    // True when `idx` lies strictly INSIDE an accepted arc span. Those points are
+    // consumed by the G02/G03 that ends the span, so they must not be emitted as
+    // separate G01 blocks.
+    auto insideArc = [&arcs](std::size_t idx) -> bool
+    {
+        for (const ArcSpan& s : arcs)
+        {
+            if (idx > s.begin && idx < s.end)
+                return true;
+        }
+        return false;
+    };
 
     for (double z : levels)
     {
@@ -433,10 +493,26 @@ ToolpathResult ContourToolpath::generate(const Contour&         contour,
 
         // 3) 沿轮廓走一圈（从第 1 个点开始，依次连到末尾）
         for (std::size_t i = 1; i < m; ++i)
-            add(centerPath[i].x, centerPath[i].y, z, Motion::Cut);
+        {
+            if (insideArc(i))
+                continue;   // carried by the arc block that ends the span
+
+            if (const ArcSpan* s = arcEndingAt(i))
+                addArc(centerPath[i].x, centerPath[i].y, z, Motion::Cut, s->center, s->clockwise);
+            else
+                add(centerPath[i].x, centerPath[i].y, z, Motion::Cut);
+        }
 
         // 4) 回到起点闭合
-        add(start.x, start.y, z, Motion::Cut);
+        if (insideArc(m))
+        {
+            // the closing point is inside an arc: nothing to add, the arc already
+            // ended the loop
+        }
+        else if (const ArcSpan* s = arcEndingAt(m))
+            addArc(start.x, start.y, z, Motion::Cut, s->center, s->clockwise);
+        else
+            add(start.x, start.y, z, Motion::Cut);
 
         // 5) 抬刀回安全高度
         add(start.x, start.y, rapidZ, Motion::Rapid);
