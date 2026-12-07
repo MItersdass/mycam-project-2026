@@ -232,17 +232,66 @@ LeftoverReport findLeftover(const AnnotatedToolpath&    annotated,
         rep.regions.push_back(reg);
     }
 
+    // ---- classify each region: tool-radius artefact vs real miss ----
+    //
+    // A region is "radius limited" when it lies within one tool diameter of the
+    // swept area. Every point of a pocket corner satisfies that: the cutter came
+    // within a radius of it along both walls, so the corner is unreachable simply
+    // because of the tool shape.
+    //
+    // Inflating the swept region by one diameter and keeping whatever of it still
+    // intersects each leftover island is exactly that test, done once for all
+    // regions instead of per point.
+    if (!rep.regions.empty())
+    {
+        const Clipper2Lib::PathsD reachable = Clipper2Lib::InflatePaths(
+            swept, tool.diameter, Clipper2Lib::JoinType::Round,
+            Clipper2Lib::EndType::Polygon, 2.0, 4);
+
+        for (LeftoverRegion& reg : rep.regions)
+        {
+            const Clipper2Lib::PathsD island{ toClipper(reg.outline) };
+            const Clipper2Lib::PathsD overlap = Clipper2Lib::Intersect(
+                island, reachable, Clipper2Lib::FillRule::NonZero, kPrecision);
+
+            const double covered = std::fabs(pathsAreaSigned(overlap));
+
+            // Nearly all of the island is within reach of a swept point -> the
+            // tool simply could not get in. Anything less means part of the island
+            // is beyond ANY influence of the path.
+            reg.kind = (covered >= reg.area * 0.98)
+                           ? LeftoverKind::RadiusLimited
+                           : LeftoverKind::Missed;
+        }
+    }
+
     std::sort(rep.regions.begin(), rep.regions.end(),
               [](const LeftoverRegion& a, const LeftoverRegion& b)
               { return a.area > b.area; });
 
-    rep.leftoverArea = 0.0;
+    rep.leftoverArea      = 0.0;
+    rep.radiusLimitedArea = 0.0;
+    rep.missedArea        = 0.0;
+    rep.missedRegionCount = 0;
+
     for (const LeftoverRegion& reg : rep.regions)
+    {
         rep.leftoverArea += reg.area;
+        if (reg.kind == LeftoverKind::Missed)
+        {
+            rep.missedArea += reg.area;
+            ++rep.missedRegionCount;
+        }
+        else
+        {
+            rep.radiusLimitedArea += reg.area;
+        }
+    }
 
     rep.leftoverArea     = std::min(rep.leftoverArea, rep.targetArea);
     rep.leftoverFraction = rep.leftoverArea / rep.targetArea;
     rep.clean            = (rep.leftoverFraction <= options.toleranceFraction);
+    rep.onlyRadiusLimited = (rep.missedRegionCount == 0);
     rep.ok               = true;
 
     (void)segmentCount;
@@ -404,21 +453,62 @@ LeftoverReport findPocketLeftover(const AnnotatedToolpath&    annotated,
         rep.regions.push_back(reg);
     }
 
+    // ---- classify: tool-radius artefact vs real miss ----
+    //
+    // Same test as in findLeftover: a region within one tool diameter of the swept
+    // area is explained by the cutter's shape (a pocket corner), anything beyond
+    // that was genuinely skipped by the path.
+    if (!rep.regions.empty())
+    {
+        const Clipper2Lib::PathsD reachable = Clipper2Lib::InflatePaths(
+            swept, tool.diameter, Clipper2Lib::JoinType::Round,
+            Clipper2Lib::EndType::Polygon, 2.0, 4);
+
+        for (LeftoverRegion& reg2 : rep.regions)
+        {
+            const Clipper2Lib::PathsD island{ toClipper(reg2.outline) };
+            const Clipper2Lib::PathsD overlap = Clipper2Lib::Intersect(
+                island, reachable, Clipper2Lib::FillRule::NonZero, kPrecision);
+
+            const double covered = std::fabs(pathsAreaSigned(overlap));
+
+            reg2.kind = (covered >= reg2.area * 0.98)
+                            ? LeftoverKind::RadiusLimited
+                            : LeftoverKind::Missed;
+        }
+    }
+
     std::sort(rep.regions.begin(), rep.regions.end(),
               [](const LeftoverRegion& a, const LeftoverRegion& b)
               { return a.area > b.area; });
 
-    rep.leftoverArea = 0.0;
-    for (const LeftoverRegion& reg : rep.regions)
-        rep.leftoverArea += reg.area;
+    rep.leftoverArea      = 0.0;
+    rep.radiusLimitedArea = 0.0;
+    rep.missedArea        = 0.0;
+    rep.missedRegionCount = 0;
+
+    for (const LeftoverRegion& reg3 : rep.regions)
+    {
+        rep.leftoverArea += reg3.area;
+        if (reg3.kind == LeftoverKind::Missed)
+        {
+            rep.missedArea += reg3.area;
+            ++rep.missedRegionCount;
+        }
+        else
+        {
+            rep.radiusLimitedArea += reg3.area;
+        }
+    }
 
     rep.leftoverArea     = std::min(rep.leftoverArea, rep.targetArea);
     rep.leftoverFraction = rep.targetArea > 0.0
                                ? rep.leftoverArea / rep.targetArea
                                : 0.0;
-    rep.clean            = (rep.leftoverFraction <= options.toleranceFraction);
-    rep.ok               = true;
-    rep.available        = true;
+    rep.clean             = (rep.leftoverFraction <= options.toleranceFraction);
+    rep.onlyRadiusLimited = (rep.missedRegionCount == 0);
+    rep.ok                = true;
+    rep.available         = true;
     return rep;
 }
 

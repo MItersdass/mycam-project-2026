@@ -90,6 +90,15 @@ int main()
         check(rep.leftoverFraction < 0.08,
               "corner slivers stay under 8 % of the pocket");
 
+        // Every one of those slivers is a corner the cutter cannot enter, so the
+        // report must classify them as radius-limited rather than as misses. A
+        // correct program that is flagged as "missing material" would be useless.
+        std::printf("    radius-limited %.1f mm^2, missed %.1f mm^2 (%d regions)\n",
+                    rep.radiusLimitedArea, rep.missedArea, rep.missedRegionCount);
+        check(rep.missedRegionCount == 0,
+              "corner slivers are classified as radius-limited, not misses");
+        check(rep.onlyRadiusLimited, "the report says nothing was actually missed");
+
         // What must NOT happen is a large contiguous region left behind: that is a
         // genuine programming error.
         double largest = 0.0;
@@ -159,6 +168,15 @@ int main()
         check(rep.leftoverFraction > 0.5,
               "most of the interior is reported uncut");
         check(!rep.regions.empty(), "at least one leftover region is returned");
+
+        // The whole interior is far from the wall pass, so it must be classified as
+        // MISSED - this is the case the distinction exists to catch.
+        std::printf("    radius-limited %.1f mm^2, missed %.1f mm^2 (%d regions)\n",
+                    rep.radiusLimitedArea, rep.missedArea, rep.missedRegionCount);
+        check(rep.missedRegionCount > 0,
+              "skipped interior is classified as a miss, not a corner artefact");
+        check(!rep.onlyRadiusLimited,
+              "the report does not claim the path is complete");
     }
 
     // =====================================================================

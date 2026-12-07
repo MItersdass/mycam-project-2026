@@ -781,6 +781,11 @@ void MainWindow::regenerate(bool reportErrors)
                    .arg(code.count('\n'));
 
     // ---- uncut material ----
+    //
+    // The report separates leftovers that are a property of the cutter from ones
+    // that mean the path skipped an area. A single "6 % uncut" figure would make a
+    // correct program look broken: every pocket corner keeps a small square that no
+    // path with this tool can reach.
     if (pocketMode && leftover.available && leftover.ok)
     {
         if (leftover.clean || leftover.regions.empty())
@@ -788,16 +793,21 @@ void MainWindow::regenerate(bool reportErrors)
             summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
                                       "✔ 无残料（已切满目标区域）</span>");
         }
+        else if (leftover.onlyRadiusLimited)
+        {
+            summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
+                                      "✔ 无漏切（残料 %1 mm² 全在拐角，受刀具半径限制）</span>")
+                           .arg(leftover.radiusLimitedArea, 0, 'f', 1);
+            summary += QStringLiteral("<br><span style='color:#777;'>"
+                                      "拐角处刀具走不到，需要用更小的刀具清角</span>");
+        }
         else
         {
-            const bool bad = leftover.leftoverFraction > 0.08;
-
-            summary += QStringLiteral("<br><span style='color:%1;'>"
-                                      "⚠ 残料 %2 mm²（占 %3 %），%4 处</span>")
-                           .arg(bad ? QStringLiteral("#c0392b") : QStringLiteral("#b8860b"))
-                           .arg(leftover.leftoverArea, 0, 'f', 1)
-                           .arg(leftover.leftoverFraction * 100.0, 0, 'f', 2)
-                           .arg(leftover.regions.size());
+            summary += QStringLiteral("<br><span style='color:#c0392b;'>"
+                                      "✖ 有 %1 处漏切，共 %2 mm²（拐角残料 %3 mm² 非漏切）</span>")
+                           .arg(leftover.missedRegionCount)
+                           .arg(leftover.missedArea, 0, 'f', 1)
+                           .arg(leftover.radiusLimitedArea, 0, 'f', 1);
         }
     }
 
