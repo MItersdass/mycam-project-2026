@@ -45,6 +45,7 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/toolpath/ContourToolpath.cpp
     ${PROJECT_ROOT}/src/toolpath/ArcFitter.cpp
     ${PROJECT_ROOT}/src/toolpath/LeftoverCheck.cpp
+    ${PROJECT_ROOT}/src/toolpath/Drilling.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
     ${PROJECT_ROOT}/src/gcode/ParamCheck.cpp
@@ -117,6 +118,12 @@ add_executable(safety_test safety_test.cpp ${CORE_SOURCES})
 cam_setup_target(safety_test)
 
 # ---------------------------------------------------------------------------
+# 6. Drilling cycles: G81 / G83 emission and hole filtering
+# ---------------------------------------------------------------------------
+add_executable(drill_test drill_test.cpp ${CORE_SOURCES})
+cam_setup_target(drill_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -131,3 +138,4 @@ add_test(NAME pocket_test COMMAND pocket_test)
 add_test(NAME arc_test    COMMAND arc_test)
 add_test(NAME preset_test COMMAND preset_test)
 add_test(NAME safety_test COMMAND safety_test)
+add_test(NAME drill_test COMMAND drill_test)

@@ -15,7 +15,9 @@
 
 #include "app/PresetStore.h"
 #include "gcode/ParamCheck.h"
+#include "geometry/StepImporter.h"
 #include "model/Tool.h"
+#include "toolpath/Drilling.h"
 
 class QDoubleSpinBox;
 class QSpinBox;
@@ -89,6 +91,12 @@ private:
     // Called after loading a contour or changing a parameter.
     void regenerate(bool reportErrors);
 
+    // Drill cycle pipeline: holes come from the STEP model, not the contour.
+    void regenerateDrilling(bool reportErrors);
+
+    // Drill-cycle settings assembled from the shared parameter controls.
+    DrillParams currentDrillParams() const;
+
     // Workpiece material chosen in the UI; drives the parameter advisories.
     Material currentMaterial() const;
 
@@ -96,6 +104,10 @@ private:
     Contour                   m_contour;   // current part contour (CCW, implicitly closed)
     std::vector<Contour>      m_holes;     // holes inside the part (each CCW)
     QString                   m_contourSource;  // file name it came from, or "默认矩形"
+
+    // Cylindrical holes read from the STEP model, with the depth data drilling
+    // needs. Empty when no STEP file is loaded or the model has no cylinders.
+    std::vector<HoleInfo>     m_holeInfo;
 
     // Z range of the last imported STEP model (0/0 when no STEP is loaded).
     double  m_modelMinZ    = 0.0;

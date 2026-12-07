@@ -237,6 +237,7 @@ void MainWindow::buildUi()
         m_strategy = new QComboBox(box);
         m_strategy->addItem(QStringLiteral("轮廓铣（只切边）"), 0);
         m_strategy->addItem(QStringLiteral("挖腔（掏空内部）"), 1);
+        m_strategy->addItem(QStringLiteral("钻孔（G81/G83 固定循环）"), 2);
 
         m_stepOver = makeDoubleSpin(box, 20.0, 100.0, 5.0, 0, QStringLiteral(" % 直径"));
         m_stepOver->setValue(70.0);
@@ -637,6 +638,117 @@ MachiningParams MainWindow::currentParams() const
 }
 
 // ---------------------------------------------------------------------------
+// Drill pipeline
+// ---------------------------------------------------------------------------
+DrillParams MainWindow::currentDrillParams() const
+{
+    DrillParams dp;
+
+    dp.spindleSpeed = m_spindleSpeed ? m_spindleSpeed->value() : 3000.0;
+    dp.feedRate     = m_plungeFeed ? m_plungeFeed->value() : 100.0;
+    dp.safeZ        = m_safeZ ? m_safeZ->value() : 20.0;
+
+    // The R plane sits a couple of millimetres above the stock top, which keeps the
+    // drill out of the part while still saving most of the approach.
+    const double topZ = m_stockTopZ ? m_stockTopZ->value() : 0.0;
+    dp.retractZ = topZ + 2.0;
+
+    // If the clearance plane is not above R the worker rejects it, so lift it here:
+    // the user picked safeZ for contour milling, not for drilling.
+    if (dp.safeZ <= dp.retractZ)
+        dp.safeZ = dp.retractZ + 10.0;
+
+    dp.useG54 = m_useG54 ? m_useG54->isChecked() : true;
+
+    return dp;
+}
+
+void MainWindow::regenerateDrilling(bool reportErrors)
+{
+    const Tool tool = currentTool();
+
+    const auto fail = [&](const QString& msg)
+    {
+        m_preview->setToolpath({});
+        m_preview->setLeftoverRegions({});
+        m_gcode->clear();
+        m_summary->setText(QStringLiteral("<span style='color:#c0392b;'>钻孔失败：%1</span>")
+                               .arg(msg));
+        statusBar()->showMessage(QStringLiteral("钻孔失败：%1").arg(msg));
+        if (reportErrors)
+            QMessageBox::warning(this, QStringLiteral("钻孔失败"), msg);
+    };
+
+    if (m_holeInfo.empty())
+    {
+        fail(QStringLiteral("没有孔信息。\n\n"
+                            "钻孔需要 STEP 模型里的圆柱孔——请先导入 STEP 文件。"));
+        return;
+    }
+
+    // The drill must fit the hole, so a Ø6 end mill (the usual pocket tool) cannot
+    // drill a Ø3.5 hole. Say so explicitly rather than silently drilling nothing.
+    const DrillParams dp = currentDrillParams();
+
+    const DrillResult result =
+        generateDrilling(m_holeInfo, tool, dp, m_stockTopZ->value());
+
+    if (!result.ok)
+    {
+        fail(QString::fromUtf8(result.error.c_str()));
+        return;
+    }
+
+    m_gcode->setPlainText(QString::fromUtf8(result.code.c_str()));
+    m_preview->setLeftoverRegions({});
+
+    // Preview: show the holes and the plunge per hole.
+    m_preview->setContour(m_contour);
+    m_preview->setAnnotatedToolpath(result.path);
+
+    // ---- summary ----
+    QString summary;
+    summary += QStringLiteral("钻孔：%1 个孔，Ø%2 mm 钻头")
+                   .arg(result.holeCount)
+                   .arg(tool.diameter, 0, 'f', 2);
+
+    summary += QStringLiteral("<br>循环 %1，钻孔深度 %2 mm")
+                   .arg(result.cycle == DrillCycle::G83
+                            ? QStringLiteral("G83 啄钻")
+                            : QStringLiteral("G81 定点钻"))
+                   .arg(result.drillDepth, 0, 'f', 2);
+
+    if (result.cycle == DrillCycle::G83)
+    {
+        summary += QStringLiteral("<br>每次啄深 %1 mm").arg(result.peckDepthUsed, 0, 'f', 2);
+    }
+
+    if (result.skippedTooSmall > 0)
+    {
+        summary += QStringLiteral("<br><span style='color:#b8860b;'>"
+                                  "⚠ %1 个孔小于钻头直径，已跳过</span>")
+                       .arg(result.skippedTooSmall);
+    }
+
+    // Count newlines without pulling in a helper: the code always ends with one.
+    int lineCount = 0;
+    for (char ch : result.code)
+    {
+        if (ch == '\n')
+            ++lineCount;
+    }
+
+    summary += QStringLiteral("<br>G 代码 %1 行").arg(lineCount);
+
+    m_summary->setText(summary);
+
+    statusBar()->showMessage(QStringLiteral("钻孔 - %1 个孔，%2")
+                                 .arg(result.holeCount)
+                                 .arg(result.cycle == DrillCycle::G83 ? QStringLiteral("G83")
+                                                                      : QStringLiteral("G81")));
+}
+
+// ---------------------------------------------------------------------------
 // Core pipeline: contour -> toolpath -> G-code
 // ---------------------------------------------------------------------------
 void MainWindow::regenerate(bool reportErrors)
@@ -654,6 +766,18 @@ void MainWindow::regenerate(bool reportErrors)
 
     const Tool            tool   = currentTool();
     const MachiningParams params = currentParams();
+
+    // ---- drilling is a separate pipeline ----
+    //
+    // A drill cycle has nothing in common with a contour path: no contour offset,
+    // no Z layers, one fixed cycle per hole. Routing it here keeps the whole
+    // pocket/contour machinery untouched.
+    const int strategyId = m_strategy ? m_strategy->currentData().toInt() : 0;
+    if (strategyId == 2)
+    {
+        regenerateDrilling(reportErrors);
+        return;
+    }
 
     const bool pocketMode = m_strategy && m_strategy->currentData().toInt() == 1;
     const double stepOver = m_stepOver ? (m_stepOver->value() / 100.0) : 0.7;
@@ -932,6 +1056,7 @@ void MainWindow::onResetToRectangle()
     m_modelMaxZ     = 0.0;
 
     m_holes.clear();
+    m_holeInfo.clear();
     m_preview->setHoles({});
 
     if (m_contourLabel)
@@ -1038,6 +1163,11 @@ void MainWindow::onLoadStep()
     m_modelMinZ     = imported.minZ;
     m_modelMaxZ     = imported.maxZ;
     m_stepPath      = file;
+
+    // Cylindrical holes with depth, used by the drill strategy. These come from the
+    // 3D faces, not from the 2D contour, which is the only way to know how deep a
+    // hole goes.
+    m_holeInfo = imported.holes;
 
     // Show the holes that were found; they are machined together with the outer
     // contour by regenerate().

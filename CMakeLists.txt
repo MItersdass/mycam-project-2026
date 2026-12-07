@@ -175,6 +175,8 @@ list(APPEND APP_SOURCES
     src/toolpath/ArcFitter.h
     src/toolpath/LeftoverCheck.cpp
     src/toolpath/LeftoverCheck.h
+    src/toolpath/Drilling.cpp
+    src/toolpath/Drilling.h
     src/gcode/GCodeWriter.cpp
     src/gcode/GCodeWriter.h
     src/gcode/GCodeValidator.cpp

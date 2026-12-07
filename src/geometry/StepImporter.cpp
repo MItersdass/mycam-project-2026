@@ -12,7 +12,9 @@
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <Bnd_Box.hxx>
+#include <GeomAbs_SurfaceType.hxx>
 #include <GCPnts_QuasiUniformDeflection.hxx>
+#include <gp_Cylinder.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <STEPControl_Reader.hxx>
 #include <TopAbs.hxx>
@@ -34,6 +36,10 @@ struct StepImporter::Impl
 {
     STEPControl_Reader reader;
     bool               loaded = false;
+
+    // The transferred solid, kept so later queries (hole extraction) do not have
+    // to re-run the transfer.
+    TopoDS_Shape       shape;
 
     double minZ = 0.0;
     double maxZ = 0.0;
@@ -135,6 +141,98 @@ double faceZ(const TopoDS_Face& face)
     return surf.Plane().Location().Z();
 }
 
+// Collects the cylindrical holes of the solid.
+//
+// A hole in a STEP file is a cylindrical face. Everything drilling needs is in
+// that face:
+//   - the axis direction tells whether the hole can be drilled from above
+//   - the axis location is the hole centre in XY
+//   - the radius is the drill radius
+//   - the face's Z extent is the hole depth
+//
+// Faces are merged when they share an axis and radius, because a cylinder that
+// breaks through a step, or is split by a chamfer, arrives as several faces.
+std::vector<HoleInfo> collectHoles(const TopoDS_Shape& shape,
+                                   double              partMinZ,
+                                   double              partMaxZ)
+{
+    std::vector<HoleInfo> holes;
+
+    if (shape.IsNull())
+        return holes;
+
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+    {
+        const TopoDS_Face face = TopoDS::Face(ex.Current());
+        BRepAdaptor_Surface surf(face);
+
+        if (surf.GetType() != GeomAbs_Cylinder)
+            continue;
+
+        const gp_Cylinder cyl = surf.Cylinder();
+        const gp_Dir      axis = cyl.Axis().Direction();
+
+        // Only vertical holes can be drilled with a 3-axis setup.
+        const bool vertical = std::fabs(std::fabs(axis.Z()) - 1.0) < 1e-4;
+
+        HoleInfo h;
+        h.vertical = vertical;
+        h.diameter = cyl.Radius() * 2.0;
+        h.center   = Point2{cyl.Axis().Location().X(), cyl.Axis().Location().Y()};
+
+        // Vertical extent of this face, from a bounding box: exact enough for a
+        // drill depth, and independent of how the face is parameterised.
+        Bnd_Box box;
+        BRepBndLib::Add(face, box);
+        if (box.IsVoid())
+            continue;
+
+        double x0, y0, z0, x1, y1, z1;
+        box.Get(x0, y0, z0, x1, y1, z1);
+        h.topZ    = z1;
+        h.bottomZ = z0;
+
+        // Merge with an existing hole on the same axis and diameter.
+        bool merged = false;
+        for (HoleInfo& existing : holes)
+        {
+            const double centreDist = std::hypot(existing.center.x - h.center.x,
+                                                 existing.center.y - h.center.y);
+            if (centreDist < 1e-4 &&
+                std::fabs(existing.diameter - h.diameter) < 1e-3)
+            {
+                existing.topZ    = std::max(existing.topZ, h.topZ);
+                existing.bottomZ = std::min(existing.bottomZ, h.bottomZ);
+                existing.vertical = existing.vertical && h.vertical;
+                merged = true;
+                break;
+            }
+        }
+
+        if (!merged)
+            holes.push_back(h);
+    }
+
+    // A hole is "through" when it spans essentially the whole part thickness.
+    const double thickness = partMaxZ - partMinZ;
+    for (HoleInfo& h : holes)
+    {
+        h.through = (thickness > 1e-6) && (h.depth() >= thickness * 0.98);
+    }
+
+    // Drop degenerate entries (a sliver cylinder with no depth).
+    holes.erase(std::remove_if(holes.begin(), holes.end(),
+                               [](const HoleInfo& h) { return h.depth() < 1e-6; }),
+                holes.end());
+
+    // Largest first, so the UI lists the significant holes at the top.
+    std::sort(holes.begin(), holes.end(),
+              [](const HoleInfo& a, const HoleInfo& b)
+              { return a.diameter > b.diameter; });
+
+    return holes;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -185,6 +283,7 @@ StepImportResult StepImporter::import(const std::string& filePath,
 
     m_impl->reader.TransferRoots();
     const TopoDS_Shape shape = m_impl->reader.OneShape();
+    m_impl->shape = shape;
     m_impl->loaded = true;
 
     if (shape.IsNull())
@@ -289,6 +388,9 @@ StepImportResult StepImporter::import(const std::string& filePath,
     // Largest outer loop first: that is what the operator usually wants.
     std::stable_sort(res.loops.begin(), res.loops.end(),
                      [](const ContourLoop& a, const ContourLoop& b) { return a.area > b.area; });
+
+    // Cylindrical holes, with the depth data drilling requires.
+    res.holes = collectHoles(m_impl->shape, res.minZ, res.maxZ);
 
     res.ok = true;
     return res;
