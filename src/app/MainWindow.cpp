@@ -35,6 +35,8 @@
 
 #include "app/GCodeHighlighter.h"
 #include "gcode/GCodeValidator.h"
+#include "gcode/ParamCheck.h"
+#include "toolpath/LeftoverCheck.h"
 #include "gcode/GCodeWriter.h"
 #include "model/Tool.h"
 #include "render/OcctView.h"
@@ -188,6 +190,23 @@ void MainWindow::buildUi()
 
         m_climbMilling = new QCheckBox(QStringLiteral("顺铣"), box);
         form->addRow(QString(), m_climbMilling);
+
+        // Material drives the parameter advisories (depth of cut, cutting speed,
+        // chip load). It never changes the toolpath itself.
+        m_material = new QComboBox(box);
+        {
+            const std::vector<Material> mats = allMaterials();
+            for (std::size_t i = 0; i < mats.size(); ++i)
+            {
+                m_material->addItem(QString::fromUtf8(materialName(mats[i])),
+                                    static_cast<int>(i));
+            }
+            m_material->setCurrentIndex(0);   // 铝
+        }
+        m_material->setToolTip(
+            QStringLiteral("工件材料。只影响参数建议（每刀深度、转速、进给），"
+                           "不改变刀路本身。"));
+        form->addRow(QStringLiteral("材料"), m_material);
 
         paramLayout->addWidget(box);
     }
@@ -587,6 +606,19 @@ Tool MainWindow::currentTool() const
     return tool;
 }
 
+Material MainWindow::currentMaterial() const
+{
+    if (!m_material)
+        return Material::Unknown;
+
+    const int idx = m_material->currentData().toInt();
+    const std::vector<Material> all = allMaterials();
+    if (idx >= 0 && idx < static_cast<int>(all.size()))
+        return all[static_cast<std::size_t>(idx)];
+
+    return Material::Unknown;
+}
+
 MachiningParams MainWindow::currentParams() const
 {
     MachiningParams params;
@@ -656,6 +688,34 @@ void MainWindow::regenerate(bool reportErrors)
 
     m_preview->setAnnotatedToolpath(result.annotated);
 
+    // ---- machine-safety checks ----
+    //
+    // Two questions a machinist asks before pressing cycle start, neither of which
+    // the toolpath math can answer:
+    //   1. does the path actually clear the pocket?
+    //   2. are the numbers going to break the cutter?
+    LeftoverReport leftover;
+    if (pocketMode)
+    {
+        leftover = findPocketLeftover(result.annotated, m_contour, m_holes, tool);
+    }
+
+    // Highlight the uncut areas in the preview.
+    {
+        std::vector<Contour> regions;
+        regions.reserve(leftover.regions.size());
+        for (const LeftoverRegion& r : leftover.regions)
+            regions.push_back(r.outline);
+        m_preview->setLeftoverRegions(regions);
+    }
+
+    ParamCheckInput pcInput;
+    pcInput.tool     = tool;
+    pcInput.params   = params;
+    pcInput.material = currentMaterial();
+    const ParamCheckResult paramCheck = checkParameters(pcInput);
+    m_lastParamCheck = paramCheck;
+
 #ifdef MYCAM_HAS_OCCT
     // Mirror the same path in the 3D view.
     if (m_viewer3d)
@@ -719,6 +779,54 @@ void MainWindow::regenerate(bool reportErrors)
     summary += QStringLiteral("<br>刀路点数 %1<br>G 代码 %2 行")
                    .arg(result.points.size())
                    .arg(code.count('\n'));
+
+    // ---- uncut material ----
+    if (pocketMode && leftover.available && leftover.ok)
+    {
+        if (leftover.clean || leftover.regions.empty())
+        {
+            summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
+                                      "✔ 无残料（已切满目标区域）</span>");
+        }
+        else
+        {
+            const bool bad = leftover.leftoverFraction > 0.08;
+
+            summary += QStringLiteral("<br><span style='color:%1;'>"
+                                      "⚠ 残料 %2 mm²（占 %3 %），%4 处</span>")
+                           .arg(bad ? QStringLiteral("#c0392b") : QStringLiteral("#b8860b"))
+                           .arg(leftover.leftoverArea, 0, 'f', 1)
+                           .arg(leftover.leftoverFraction * 100.0, 0, 'f', 2)
+                           .arg(leftover.regions.size());
+        }
+    }
+
+    // ---- parameter advisories ----
+    if (m_lastParamCheck.criticalCount > 0 || m_lastParamCheck.warningCount > 0)
+    {
+        int shown = 0;
+        const int total = m_lastParamCheck.criticalCount + m_lastParamCheck.warningCount;
+
+        for (const ParamIssue& iss : m_lastParamCheck.issues)
+        {
+            if (iss.severity == ParamSeverity::Info)
+                continue;
+
+            if (shown >= 3)
+            {
+                summary += QStringLiteral("<br><span style='color:#777;'>…另有 %1 条</span>")
+                               .arg(total - shown);
+                break;
+            }
+
+            const bool crit = (iss.severity == ParamSeverity::Critical);
+            summary += QStringLiteral("<br><span style='color:%1;'>%2 %3</span>")
+                           .arg(crit ? QStringLiteral("#c0392b") : QStringLiteral("#b8860b"))
+                           .arg(crit ? QStringLiteral("✖") : QStringLiteral("⚠"))
+                           .arg(utf8ToQString(iss.message));
+            ++shown;
+        }
+    }
 
     m_summary->setText(summary);
 

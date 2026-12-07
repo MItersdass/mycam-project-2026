@@ -47,6 +47,12 @@ public:
     void setRapidsVisible(bool visible);
     bool rapidsVisible() const { return m_rapidsVisible; }
 
+    // Regions of uncut material, drawn as a red hatch so a missed corner is
+    // obvious at a glance. Pass an empty list to clear.
+    void setLeftoverRegions(const std::vector<Contour>& regions);
+    void setLeftoverVisible(bool visible);
+    bool leftoverVisible() const { return m_leftoverVisible; }
+
     void clearData();
 
 protected:
@@ -67,9 +73,11 @@ private:
     QVector<QPointF>              m_path;      // tool centre path (cutting only)
     QVector<QPointF>              m_rapids;    // G00 traverses, drawn dashed
     QVector<bool>                 m_segmentIsRapid; // per segment of m_path
+    QVector<QVector<QPointF>>     m_leftover;  // uncut regions, drawn in red
 
-    bool m_holesVisible  = true;
-    bool m_rapidsVisible = false;
+    bool m_holesVisible    = true;
+    bool m_rapidsVisible   = false;
+    bool m_leftoverVisible = true;
 
     // view transform
     double m_scale      = 2.0;    // pixels per millimetre

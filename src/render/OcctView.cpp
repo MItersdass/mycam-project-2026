@@ -194,6 +194,35 @@ void ContourPreview::setRapidsVisible(bool visible)
     update();
 }
 
+void ContourPreview::setLeftoverRegions(const std::vector<Contour>& regions)
+{
+    m_leftover.clear();
+    m_leftover.reserve(static_cast<int>(regions.size()));
+
+    for (const Contour& c : regions)
+    {
+        if (c.size() < 3)
+            continue;
+
+        QVector<QPointF> poly;
+        poly.reserve(static_cast<int>(c.size()));
+        for (const Point2& p : c)
+            poly.append(QPointF(p.x, p.y));
+
+        m_leftover.append(poly);
+    }
+
+    update();
+}
+
+void ContourPreview::setLeftoverVisible(bool visible)
+{
+    if (m_leftoverVisible == visible)
+        return;
+    m_leftoverVisible = visible;
+    update();
+}
+
 void ContourPreview::computeBounds()
 {
     m_hasData = false;
@@ -361,6 +390,30 @@ void ContourPreview::paintEvent(QPaintEvent* /*event*/)
         p.drawPath(path);
     }
 
+    // ---- uncut material ----
+    //
+    // Drawn before the toolpath so the path stays readable on top. A hatched red
+    // fill reads as "danger" without hiding the geometry underneath.
+    if (m_leftoverVisible && !m_leftover.isEmpty())
+    {
+        for (const QVector<QPointF>& poly : m_leftover)
+        {
+            if (poly.size() < 3)
+                continue;
+
+            QPainterPath pp;
+            pp.moveTo(toScreen(poly.front()));
+            for (int i = 1; i < poly.size(); ++i)
+                pp.lineTo(toScreen(poly[i]));
+            pp.closeSubpath();
+
+            p.setPen(QPen(QColor(230, 80, 70), 1.2));
+            p.setBrush(QBrush(QColor(230, 80, 70, 90), Qt::BDiagPattern));
+            p.drawPath(pp);
+        }
+        p.setBrush(Qt::NoBrush);
+    }
+
     // ---- tool centre path ----
     if (m_path.size() >= 2)
     {
@@ -428,6 +481,9 @@ void ContourPreview::clearData()
     m_contour.clear();
     m_holes.clear();
     m_path.clear();
+    m_rapids.clear();
+    m_segmentIsRapid.clear();
+    m_leftover.clear();
     m_hasData = false;
     update();
 }

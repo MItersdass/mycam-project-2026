@@ -14,6 +14,7 @@
 #include <QString>
 
 #include "app/PresetStore.h"
+#include "gcode/ParamCheck.h"
 #include "model/Tool.h"
 
 class QDoubleSpinBox;
@@ -88,6 +89,9 @@ private:
     // Called after loading a contour or changing a parameter.
     void regenerate(bool reportErrors);
 
+    // Workpiece material chosen in the UI; drives the parameter advisories.
+    Material currentMaterial() const;
+
     // --- contour being machined ---
     Contour                   m_contour;   // current part contour (CCW, implicitly closed)
     std::vector<Contour>      m_holes;     // holes inside the part (each CCW)
@@ -117,9 +121,13 @@ private:
     QCheckBox*      m_useArcs      = nullptr;   // 圆孔输出 G02/G03
     QCheckBox*      m_continuous   = nullptr;   // 挖腔连续下刀
     QCheckBox*      m_pocketAvoidHoles = nullptr;   // 挖腔绕开孔
+    QComboBox*      m_material     = nullptr;   // 工件材料（影响参数建议）
     QComboBox*      m_presetBox    = nullptr;   // 已保存的参数预设
     QPushButton*    m_presetSave   = nullptr;
     QPushButton*    m_presetDelete = nullptr;
+
+    // Result of the last parameter check, shown in the summary panel.
+    ParamCheckResult m_lastParamCheck;
 
     // --- output widgets ---
     ContourPreview* m_preview  = nullptr;

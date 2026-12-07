@@ -722,6 +722,66 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
         loops.push_back(cur);
     }
 
+    // ---- centre cleanup ----
+    //
+    // Concentric loops stop when the offset collapses, which happens as soon as
+    // one side of the pocket is shorter than twice the inset. That leaves a band
+    // along the SHORT axis that no loop ever covers: the innermost loop sits one
+    // step over from the edge, and the cutter only reaches its own radius beyond
+    // that, so anything between remains uncut.
+    //
+    // Measured on a 100 x 60 pocket with a 6 mm tool at 70 % step over the residual
+    // is about 5 % of the area - a visible rib left standing in the middle of the
+    // part.
+    //
+    // A single pass along the centre line of the residual covers it: every point
+    // of the band is within one tool radius of that line. The centre line is the
+    // major axis of the innermost loop's bounding box.
+    {
+        const Contour& inner = loops.back();
+        if (inner.size() >= 3)
+        {
+            double minX = inner.front().x, maxX = inner.front().x;
+            double minY = inner.front().y, maxY = inner.front().y;
+            for (const Point2& p : inner)
+            {
+                minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+                minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
+            }
+
+            const double width  = maxX - minX;
+            const double height = maxY - minY;
+
+            // Only add the pass when the residual band is real: it is when the
+            // inner loop is thinner than the tool diameter along one axis.
+            const double thinAxis = std::min(width, height);
+            const double longAxis = std::max(width, height);
+
+            if (thinAxis < tool.diameter * 0.99 && longAxis > 1e-6)
+            {
+                const double cx = (minX + maxX) * 0.5;
+                const double cy = (minY + maxY) * 0.5;
+
+                // A degenerate two-point "loop": a single straight pass along the
+                // long axis. Emitted like any other loop, so the existing path
+                // builder handles the plunge, the traverse and the retract.
+                Contour centrePass;
+                if (width >= height)
+                {
+                    centrePass.push_back(Point2{minX, cy});
+                    centrePass.push_back(Point2{maxX, cy});
+                }
+                else
+                {
+                    centrePass.push_back(Point2{cx, minY});
+                    centrePass.push_back(Point2{cx, maxY});
+                }
+
+                loops.push_back(centrePass);
+            }
+        }
+    }
+
     // NOTE on loop transitions
     //
     // Consecutive loops ARE joined by a short diagonal feed move, and that is
@@ -747,11 +807,18 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
 
     // Outermost loop first, so a continuous entry always steps from cleared
     // material inward.
+    //
+    // The sort puts the centre-cleanup pass (a two-point line with zero area) back
+    // at the END: it must run after every loop that clears around it, and sorting
+    // by area would otherwise float it to the front.
     std::stable_sort(loops.begin(), loops.end(),
                      [](const Contour& a, const Contour& b)
                      {
                          return std::fabs(signedArea2(a)) > std::fabs(signedArea2(b));
                      });
+
+    std::stable_partition(loops.begin(), loops.end(),
+                          [](const Contour& c) { return c.size() >= 3; });
 
     for (double z : levels)
     {
@@ -759,8 +826,12 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
 
         for (const Contour& loop : loops)
         {
-            if (loop.size() < 3)
+            // Two points are allowed: the centre-cleanup pass is a single straight
+            // move across the residual band, emitted as a degenerate open path.
+            if (loop.size() < 2)
                 continue;
+
+            const bool isCentrePass = (loop.size() == 2);
 
             const Point2 start = loop.front();
             const std::size_t m = loop.size();
@@ -782,8 +853,11 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
             for (std::size_t i = 1; i < m; ++i)
                 add(loop[i].x, loop[i].y, z, Motion::Cut);
 
-            // Close the loop.
-            add(start.x, start.y, z, Motion::Cut);
+            // Close the loop, except for the centre pass: a two-point path has no
+            // area to close, and returning to its start would cut the same line
+            // twice.
+            if (!isCentrePass)
+                add(start.x, start.y, z, Motion::Cut);
 
             if (!params.continuousPocket)
                 add(start.x, start.y, rapidZ, Motion::Rapid);

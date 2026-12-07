@@ -173,10 +173,14 @@ list(APPEND APP_SOURCES
     src/toolpath/ContourToolpath.h
     src/toolpath/ArcFitter.cpp
     src/toolpath/ArcFitter.h
+    src/toolpath/LeftoverCheck.cpp
+    src/toolpath/LeftoverCheck.h
     src/gcode/GCodeWriter.cpp
     src/gcode/GCodeWriter.h
     src/gcode/GCodeValidator.cpp
     src/gcode/GCodeValidator.h
+    src/gcode/ParamCheck.cpp
+    src/gcode/ParamCheck.h
     src/app/PresetStore.cpp
     src/app/PresetStore.h
 )
