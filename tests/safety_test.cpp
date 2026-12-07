@@ -99,6 +99,24 @@ int main()
         check(largest < rep.targetArea * 0.02,
               "no single leftover region exceeds 2 % of the pocket");
 
+        // The CENTRE of the pocket must be covered. Concentric loops stop when the
+        // inset collapses, leaving a band along the short axis that no loop reaches;
+        // before the centre-band pass was added this was a single contiguous region
+        // of tens of square millimetres right in the middle of the part.
+        {
+            const Point2 centre{50.0, 30.0};
+            bool centreInLeftover = false;
+            for (const LeftoverRegion& r : rep.regions)
+            {
+                if (pointInPolygon(centre, r.outline))
+                {
+                    centreInLeftover = true;
+                    break;
+                }
+            }
+            check(!centreInLeftover, "the pocket centre is machined");
+        }
+
         // The tool radius band along the wall is unreachable by definition and must
         // not be counted as a defect.
         check(rep.targetArea < 100.0 * 60.0, "wall band excluded from the target");

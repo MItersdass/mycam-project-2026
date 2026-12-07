@@ -752,32 +752,63 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
             const double width  = maxX - minX;
             const double height = maxY - minY;
 
-            // Only add the pass when the residual band is real: it is when the
-            // inner loop is thinner than the tool diameter along one axis.
-            const double thinAxis = std::min(width, height);
+            // The cutter reaches one radius to each side of a pass, so a pass at the very
+    // edge of the band would leave a radius-wide strip uncut outside it. The first
+    // pass therefore sits one radius IN from the edge, which puts its leading edge
+    // exactly on the band boundary, and further passes advance by the step over
+    // until the far edge is covered too.
+    const double thinAxis = std::min(width, height);
             const double longAxis = std::max(width, height);
 
-            if (thinAxis < tool.diameter * 0.99 && longAxis > 1e-6)
+            if (thinAxis > 1e-6 && longAxis > 1e-6)
             {
-                const double cx = (minX + maxX) * 0.5;
-                const double cy = (minY + maxY) * 0.5;
+                const bool alongX = (width >= height);
 
-                // A degenerate two-point "loop": a single straight pass along the
-                // long axis. Emitted like any other loop, so the existing path
-                // builder handles the plunge, the traverse and the retract.
-                Contour centrePass;
-                if (width >= height)
-                {
-                    centrePass.push_back(Point2{minX, cy});
-                    centrePass.push_back(Point2{maxX, cy});
-                }
-                else
-                {
-                    centrePass.push_back(Point2{cx, minY});
-                    centrePass.push_back(Point2{cx, maxY});
-                }
+                // Coordinate range across the band, and the length along it.
+                const double lo   = alongX ? minY : minX;
+                const double hi   = alongX ? maxY : maxX;
+                const double lenLo = alongX ? minX : minY;
+                const double lenHi = alongX ? maxX : maxY;
 
-                loops.push_back(centrePass);
+                const double span = hi - lo;
+                const double r    = tool.radius();
+
+                // One pass covers 2r. Cover [lo, hi] by placing passes at
+                // lo + r, lo + r + stepOver, ... while the pass centre is still
+                // inside the band.
+                if (span > 2.0 * r + 1e-9)
+                {
+                    const int passes =
+                        static_cast<int>(std::ceil((span - 2.0 * r) / std::max(stepOver, 1e-6))) + 1;
+
+                    // Never emit more than a sane number: a degenerate band must
+                    // not explode the program.
+                    const int capped = std::min(passes, 2000);
+
+                    for (int k = 0; k < capped; ++k)
+                    {
+                        double at = lo + r + k * stepOver;
+
+                        // The last pass is clamped to the far side so the band is
+                        // closed rather than overshot.
+                        if (k == capped - 1)
+                            at = std::min(at, hi - r);
+                        at = std::max(at, lo + r);
+
+                        Contour pass;
+                        if (alongX)
+                        {
+                            pass.push_back(Point2{lenLo, at});
+                            pass.push_back(Point2{lenHi, at});
+                        }
+                        else
+                        {
+                            pass.push_back(Point2{at, lenLo});
+                            pass.push_back(Point2{at, lenHi});
+                        }
+                        loops.push_back(pass);
+                    }
+                }
             }
         }
     }
