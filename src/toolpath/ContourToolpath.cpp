@@ -119,9 +119,14 @@ std::vector<Contour> ContourToolpath::offsetContourMulti(const Contour& contour,
     // JoinType::Miter keeps sharp corners sharp, matching what a real cutter
     // does; EndType::Polygon closes the loop.
     //
+    // A Round join was tried for INWARD offsets to sweep the corner triangle a
+    // square loop leaves, and it did not change the leftover at all: Clipper2 only
+    // rounds CONVEX corners, and an inward offset turns every corner of a convex
+    // pocket into a concave one. Sweeping those triangles needs a corner-wrapping
+    // move along the toolpath, which is a different feature.
+    //
     // Precision is the number of DECIMAL DIGITS kept by the integer conversion,
-    // not a scale factor: 4 gives 0.1 micrometre resolution, which is far below
-    // any real machine's positioning accuracy.
+    // not a scale factor: 4 gives 0.1 micrometre resolution.
     const Clipper2Lib::PathsD offset =
         Clipper2Lib::InflatePaths(in, distance,
                                   Clipper2Lib::JoinType::Miter,
