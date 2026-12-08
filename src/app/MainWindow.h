@@ -142,6 +142,8 @@ private:
     // --- multi-operation program ---
     QSpinBox*       m_drillNumber   = nullptr;   // drill spindle number
     QDoubleSpinBox* m_drillDiameter = nullptr;   // drill diameter
+    QSpinBox*       m_drillSpeed    = nullptr;   // drill spindle speed
+    QDoubleSpinBox* m_drillFeed     = nullptr;   // drill feed rate
     QPushButton*    m_buildProgramBtn = nullptr;
     QComboBox*      m_presetBox    = nullptr;   // 已保存的参数预设
     QPushButton*    m_presetSave   = nullptr;

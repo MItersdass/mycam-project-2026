@@ -375,7 +375,9 @@ void MainWindow::buildUi()
         auto* row = new QHBoxLayout();
         m_drillNumber = new QSpinBox(box);
         m_drillNumber->setRange(1, 99);
-        m_drillNumber->setValue(1);
+        // Default to a DIFFERENT number from the milling tool: the two are different
+        // cutters and sharing a number would silently skip the tool change.
+        m_drillNumber->setValue(2);
         m_drillNumber->setPrefix(QStringLiteral("钻头 T"));
         m_drillNumber->setToolTip(QStringLiteral("钻孔工序的刀具号。铣削用「刀具」组的刀具号。\n"
                                                  "两者相同时不会重复换刀。"));
@@ -392,6 +394,34 @@ void MainWindow::buildUi()
         row->addWidget(m_drillNumber);
         row->addWidget(m_drillDiameter);
         vbox->addLayout(row);
+
+        // Drilling speeds are not milling speeds: a small drill turns faster and
+        // feeds far slower than an end mill of the same size. Deriving them from the
+        // milling values would spin the drill at the mill's speed and break it.
+        auto* row2 = new QHBoxLayout();
+
+        m_drillSpeed = new QSpinBox(box);
+        m_drillSpeed->setRange(100, 30000);
+        m_drillSpeed->setValue(3000);
+        m_drillSpeed->setSingleStep(100);
+        m_drillSpeed->setPrefix(QStringLiteral("S"));
+        m_drillSpeed->setSuffix(QStringLiteral(" rpm"));
+        m_drillSpeed->setToolTip(
+            QStringLiteral("钻孔转速。Ø3.5 钻铝约 3000-5000 rpm。"));
+
+        m_drillFeed = new QDoubleSpinBox(box);
+        m_drillFeed->setRange(1.0, 2000.0);
+        m_drillFeed->setDecimals(0);
+        m_drillFeed->setValue(100.0);
+        m_drillFeed->setSingleStep(10.0);
+        m_drillFeed->setPrefix(QStringLiteral("F"));
+        m_drillFeed->setSuffix(QStringLiteral(" mm/min"));
+        m_drillFeed->setToolTip(
+            QStringLiteral("钻孔进给。经验值：转速 × 每转进给 0.02-0.05 mm。"));
+
+        row2->addWidget(m_drillSpeed);
+        row2->addWidget(m_drillFeed);
+        vbox->addLayout(row2);
 
         m_buildProgramBtn = new QPushButton(QStringLiteral("生成完整程序（钻孔 + 铣削）"), box);
         m_buildProgramBtn->setToolTip(
@@ -711,14 +741,32 @@ void MainWindow::onBuildProgram()
         return t;
     }();
 
+    // A drill and an end mill are different tools, so they need different numbers.
+    // Sharing a number silently emits a program that runs the Ø3.5 drill along the
+    // pocket path - the machine loads one tool and does both jobs with it.
+    if (drill.number == mill.number)
+    {
+        QMessageBox::warning(
+            this, QStringLiteral("刀具号冲突"),
+            QStringLiteral("钻孔和铣削使用了同一个刀具号 T%1。\n\n"
+                           "钻孔是 Ø%2 钻头，铣削是 Ø%3 铣刀——两把不同的刀，\n"
+                           "必须使用不同的刀具号，否则程序不会换刀。\n\n"
+                           "请修改「钻头 T」或「刀具」组里的刀具号。")
+                .arg(drill.number)
+                .arg(drill.diameter, 0, 'f', 2)
+                .arg(mill.diameter, 0, 'f', 2));
+        return;
+    }
+
     const MachiningParams params = currentParams();
 
     // ---- operation 1: drilling ----
     Operation opDrill;
     opDrill.type           = OperationType::Drill;
     opDrill.tool           = drill;
-    opDrill.spindleSpeed   = params.spindleSpeed;
-    opDrill.feedRate       = params.plungeFeed;
+    // Drilling has its own speed and feed, independent of the milling values.
+    opDrill.spindleSpeed   = m_drillSpeed ? m_drillSpeed->value() : 3000.0;
+    opDrill.feedRate       = m_drillFeed ? m_drillFeed->value() : 100.0;
     opDrill.safeZ          = params.safeZ;
     opDrill.stockTopZ      = params.stockTopZ;
     opDrill.retractZ       = 2.0;   // offset above the stock top
