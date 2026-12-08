@@ -28,7 +28,7 @@ class QLabel;
 class QSlider;
 class QToolButton;
 class QTimer;
-class QStackedWidget;
+
 class QComboBox;
 class QPushButton;
 
@@ -104,10 +104,12 @@ private:
     // with a tool change between them.
     void onBuildProgram();
 
+    // Opens (creating on first use) the separate 3D window.
+    void show3DWindow();
+
     // ---- playback ----
     //
-    // Loads the current annotated path into the playback engine. Called after every
-    // successful generation so the strip always simulates what is on screen.
+    // Loads the current annotated path into the playback engine. Called after every successful generation so the strip always simulates what is on screen.
     void loadPlayback(const AnnotatedToolpath& path);
 
     // One simulation frame: advances the cursor and repaints the overlay.
@@ -188,14 +190,10 @@ private:
     QLabel*         m_summary  = nullptr;
     QLabel*         m_contourLabel = nullptr;
     QLabel*         m_validationLabel = nullptr;
-    QStackedWidget* m_viewStack          = nullptr;
-    int             m_viewStackWanted     = 0;   // page the user picked
-    bool            m_viewStackRestoring  = false;
 
-    // Watches the 2D preview for Show events and puts the 3D page back when the user
-    // asked for it. currentChanged alone was not enough: something re-shows the 2D
-    // page without going through setCurrentIndex().
-    bool eventFilter(QObject* watched, QEvent* event) override;
+    // The 3D view lives in its own top-level window; see show3DWindow().
+    QWidget*        m_view3dWindow = nullptr;
+    QToolButton*    m_view3dBtn    = nullptr;
 
 #ifdef MYCAM_HAS_OCCT
     OcctViewer*     m_viewer3d = nullptr;

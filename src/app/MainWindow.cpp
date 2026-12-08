@@ -356,6 +356,29 @@ void MainWindow::buildUi()
     btnRow->addWidget(btnRect);
     paramLayout->addLayout(btnRow);
 
+    // Open the separate 3D window.
+    {
+        auto* row3d = new QHBoxLayout();
+
+        m_view3dBtn = new QToolButton(paramPanel);
+        m_view3dBtn->setText(QStringLiteral("打开 3D 视图"));
+        m_view3dBtn->setToolTip(
+            QStringLiteral("在独立窗口中显示 3D 模型和刀路。\n"
+                           "独立窗口是为了避免 OCCT 原生窗口与主界面的绘制冲突。"));
+        m_view3dBtn->setMinimumHeight(28);
+        connect(m_view3dBtn, &QToolButton::clicked, this, [this]() { show3DWindow(); });
+
+        row3d->addWidget(m_view3dBtn, 1);
+        paramLayout->addLayout(row3d);
+
+#ifdef MYCAM_HAS_OCCT
+        // Nothing to open without OCCT.
+#else
+        m_view3dBtn->setEnabled(false);
+        m_view3dBtn->setToolTip(QStringLiteral("本次构建未启用 OpenCASCADE"));
+#endif
+    }
+
     // ---- multi-operation program ----
     //
     // One program that changes tools, instead of two programs the operator has to
@@ -550,137 +573,31 @@ void MainWindow::buildUi()
             m_playSpeed->currentData().toDouble();
     });
 
-    // ---- view switcher ----
+    // ---- centre column: 2D preview + playback strip ----
     //
-    // A QStackedWidget driven by explicit buttons, NOT a QTabWidget.
+    // The 3D view is NOT in this layout. It lives in its own top-level window.
     //
-    // The 3D page hosts a widget with WA_NativeWindow (OCCT paints into its own
-    // native handle). Inside a QTabWidget that native child makes the tab widget
-    // collapse to its first page on almost every focus change - clicking the
-    // parameter panel, the G-code pane, even the menu bar yanked the user back from
-    // 3D to 2D. A stack never changes its page on its own: only the buttons below do.
-    auto* viewSwitcher = new QWidget(this);
+    // Reason: OcctViewer is a WA_NativeWindow widget that OCCT paints into directly.
+    // Placed inside the main window's layout it fought Qt over the same pixels -
+    // QTabWidget and QStackedWidget both ended up re-showing the 2D page whenever a
+    // sibling took focus, and neither currentChanged, setUpdatesEnabled nor a Show-event
+    // filter prevented it. A separate top-level window sidesteps the whole class of
+    // problem: the two views share no parent, no layout and no paint region.
+    auto* viewColumn = new QWidget(this);
     {
-        auto* v = new QVBoxLayout(viewSwitcher);
+        auto* v = new QVBoxLayout(viewColumn);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(0);
-
-        auto* header = new QHBoxLayout();
-        header->setContentsMargins(4, 4, 4, 0);
-        header->setSpacing(2);
-
-        auto* btn2d = new QToolButton(viewSwitcher);
-        btn2d->setText(QStringLiteral("2D 刀路"));
-        btn2d->setCheckable(true);
-        btn2d->setChecked(true);
-        btn2d->setAutoRaise(false);
-
-        auto* btn3d = new QToolButton(viewSwitcher);
-        btn3d->setText(QStringLiteral("3D 模型"));
-        btn3d->setCheckable(true);
-
-        header->addWidget(btn2d);
-        header->addWidget(btn3d);
-        header->addStretch(1);
-        v->addLayout(header);
-
-        m_viewStack = new QStackedWidget(viewSwitcher);
-        m_viewStack->addWidget(previewTab);
-
-#ifdef MYCAM_HAS_OCCT
-        m_viewer3d = new OcctViewer(this);
-        m_viewStack->addWidget(m_viewer3d);
-        btn3d->setEnabled(true);
-#else
-        btn3d->setEnabled(false);
-        btn3d->setToolTip(QStringLiteral("本次构建未启用 OpenCASCADE"));
-#endif
-
-        v->addWidget(m_viewStack, 1);
+        v->addWidget(previewTab, 1);
         v->addWidget(playStrip);
-        viewSwitcher->setMinimumWidth(260);
-
-        // Keep the 2D preview from painting over the 3D page.
-        //
-        // The 3D page is a NATIVE window, which Qt does not clip against sibling
-        // painting. Any repaint of the 2D preview - triggered by a parameter change, a
-        // regenerate, a focus event - lands on top of the OCCT output and the user sees
-        // 2D content while the 3D button is still selected. Disabling updates for the
-        // hidden page removes the race entirely; the stack re-enables it on the way
-        // back.
-        connect(m_viewStack, &QStackedWidget::currentChanged, this, [this](int index)
-        {
-            if (m_preview)
-            {
-                const bool show2d = (index == 0);
-                m_preview->setUpdatesEnabled(show2d);
-
-                if (!show2d)
-                {
-                    // Drop anything already queued before the switch.
-                    m_preview->clearSimulationOverlay();
-                }
-                else
-                {
-                    m_preview->update();
-                }
-            }
-
-            if (m_viewStackRestoring || index == m_viewStackWanted)
-                return;
-
-            m_viewStackRestoring = true;
-            m_viewStack->setCurrentIndex(m_viewStackWanted);
-            m_viewStackRestoring = false;
-        });
-
-        connect(btn2d, &QToolButton::clicked, this, [this, btn2d, btn3d]()
-        {
-            m_viewStackWanted = 0;
-            m_viewStack->setCurrentIndex(0);
-            btn2d->setChecked(true);
-            btn3d->setChecked(false);
-        });
-
-#ifdef MYCAM_HAS_OCCT
-        connect(btn3d, &QToolButton::clicked, this, [this, btn2d, btn3d]()
-        {
-            m_viewStackWanted = 1;
-            m_viewStack->setCurrentIndex(1);
-            btn2d->setChecked(false);
-            btn3d->setChecked(true);
-
-            // Bring the native window to the front and repaint it.
-            //
-            // A WA_NativeWindow child is not clipped by Qt's sibling painting, so any
-            // stale 2D content that was already on screen stays visible over it until
-            // this window is raised and redrawn.
-            m_viewer3d->raise();
-            m_viewer3d->repaint();
-
-            // The 3D view creates its OCCT window on first show with a real size,
-            // which happens after this returns. Defer one cycle so the frame lands on
-            // a live view.
-            QTimer::singleShot(0, this, [this]()
-            {
-                if (!m_viewer3d)
-                    return;
-
-                m_viewer3d->raise();
-                if (m_viewer3d->isReady())
-                    applyPlaybackFrame();
-            });
-        });
-
-        // Second line of defence: watch the pages directly.
-        //
-        // currentChanged was not enough on its own - whatever is re-showing the 2D page
-        // does not always go through setCurrentIndex(). An event filter on the preview
-        // catches a Show event no matter who asked for it: if the user's chosen page is
-        // 3D, the preview is hidden again immediately and the 3D view is restored.
-        m_preview->installEventFilter(this);
-#endif
+        viewColumn->setMinimumWidth(260);
     }
+
+    // ---- 3D window ----
+    //
+    // Created lazily on first use so a 2D-only session never pays for an OCCT context.
+    // The menu action and the toolbar button both call show3DWindow().
+    m_view3dBtn = nullptr;
 
     // ---- right: G-code ----
     m_gcode = new QPlainTextEdit(this);
@@ -702,7 +619,7 @@ void MainWindow::buildUi()
     // out when the window is narrow.
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->addWidget(paramScroll);
-    splitter->addWidget(viewSwitcher);
+    splitter->addWidget(viewColumn);
     splitter->addWidget(m_gcode);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
@@ -855,15 +772,12 @@ void MainWindow::buildMenu()
 
             connect(act, &QAction::triggered, this, [this, fn]()
             {
+                // Open the 3D window first, otherwise the change lands in a window the
+                // user cannot see.
+                show3DWindow();
+
                 if (!m_viewer3d)
                     return;
-
-                // Switch to the 3D page, otherwise the change happens off screen.
-                if (m_viewStack)
-                {
-                    m_viewStackWanted = 1;
-                    m_viewStack->setCurrentIndex(1);
-                }
 
                 (m_viewer3d->*fn)();
             });
@@ -974,29 +888,59 @@ MachiningParams MainWindow::currentParams() const
 }
 
 // ---------------------------------------------------------------------------
-// View page guard
+// 3D window
 // ---------------------------------------------------------------------------
-bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+void MainWindow::show3DWindow()
 {
-    // If the user chose the 3D page, the 2D preview must never be shown.
-    //
-    // Two mechanisms were not enough: QStackedWidget::currentChanged did not fire for
-    // whatever re-shows the preview, and setUpdatesEnabled does not affect show().
-    // Catching the Show event at the widget itself is the only place that sees every
-    // path, and it is unconditional - the preview is hidden again the instant it
-    // appears, then the 3D view is raised.
-    if (m_viewer3d && m_viewStack && watched == m_preview &&
-        event->type() == QEvent::Show && m_viewStackWanted == 1)
+#ifdef MYCAM_HAS_OCCT
+    if (!m_viewer3d)
     {
-        m_preview->hide();
+        // Lazy creation: an OCCT graphic driver plus OpenGL context is heavy, and a
+        // 2D-only session never needs it.
+        auto* win = new QWidget(nullptr, Qt::Window);
+        win->setWindowTitle(QStringLiteral("MyCAM - 3D 视图"));
+        win->resize(900, 700);
+        win->setAttribute(Qt::WA_DeleteOnClose, false);
 
-        m_viewer3d->raise();
-        m_viewer3d->repaint();
+        auto* lay = new QVBoxLayout(win);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
 
-        return true;   // swallow the Show
+        m_viewer3d = new OcctViewer(win);
+        lay->addWidget(m_viewer3d);
+
+        auto* hint = new QLabel(
+            QStringLiteral("左键拖动旋转  ·  右键拖动平移  ·  滚轮缩放  ·  "
+                           "双击适应窗口  ·  1 顶视  2 前视  3 右视  0 轴测"),
+            win);
+        hint->setStyleSheet(
+            QStringLiteral("color:#666; font-size:11px; padding:4px; background:#eee;"));
+        lay->addWidget(hint);
+
+        m_view3dWindow = win;
+
+        // Load the model that is already open in the main window.
+        if (!m_stepPath.isEmpty())
+            m_viewer3d->loadStep(m_stepPath);
     }
 
-    return QMainWindow::eventFilter(watched, event);
+    m_view3dWindow->show();
+    m_view3dWindow->raise();
+    m_view3dWindow->activateWindow();
+
+    // The OCCT window is created on first show with a real size, which happens after
+    // this returns; applying a frame now would land on an uninitialised view.
+    QTimer::singleShot(0, this, [this]()
+    {
+        if (m_viewer3d && m_viewer3d->isReady())
+            applyPlaybackFrame();
+    });
+
+    m_view3dWindow->setWindowState(m_view3dWindow->windowState() & ~Qt::WindowMinimized);
+#else
+    QMessageBox::information(this, QStringLiteral("3D 视图"),
+                             QStringLiteral("本次构建未启用 OpenCASCADE。"));
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -1057,11 +1001,8 @@ void MainWindow::applyPlaybackFrame()
     // program, so an approach that overlaps the part shows up.
     const double radius = currentTool().radius();
 
-    // Only touch the 2D preview while its page is the visible one. Painting it while
-    // the 3D page is shown would draw over the native OCCT window.
-    const bool show2d = !m_viewStack || (m_viewStack->currentIndex() == 0);
-    if (show2d)
-        m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
+    // The two views are in separate windows now, so both are updated unconditionally.
+    m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
 
 #ifdef MYCAM_HAS_OCCT
     // Drive the 3D view from the same frame.
