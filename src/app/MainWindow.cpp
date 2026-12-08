@@ -1,4 +1,4 @@
-﻿#include "app/MainWindow.h"
+#include "app/MainWindow.h"
 
 #include <QAction>
 #include <QApplication>
@@ -100,6 +100,21 @@ void guardWheel(QWidget* w)
     static WheelGuard guard;
     w->setFocusPolicy(Qt::StrongFocus);   // still focusable by click / Tab
     w->installEventFilter(&guard);
+
+    // Ask for both step buttons explicitly.
+    //
+    // The platform style rendered a single clipped chevron, so a field could only be
+    // nudged upward. Fusion (set in main()) draws a proper pair; asking for the arrows
+    // here keeps that true even if the style is changed back.
+    if (auto* spin = qobject_cast<QAbstractSpinBox*>(w))
+    {
+        spin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
+        spin->setAccelerated(true);   // holding an arrow repeats
+        spin->setCorrectionMode(QAbstractSpinBox::CorrectToNearestValue);
+    }
+
+    // Minimum height for every field, so a style cannot squash the buttons away.
+    w->setMinimumHeight(24);
 }
 
 QDoubleSpinBox* makeDoubleSpin(QWidget* parent, double min, double max,
