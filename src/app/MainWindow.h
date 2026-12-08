@@ -196,6 +196,13 @@ private:
     QToolButton*    m_view3dBtn    = nullptr;
     QString         m_loadedInto3D;   // STEP already loaded into the 3D window
 
+    // Playback strip inside the 3D window; mirrors the one in the main window.
+    QToolButton*    m_play3dBtn      = nullptr;
+    QToolButton*    m_play3dResetBtn = nullptr;
+    QSlider*        m_play3dSlider   = nullptr;
+    QComboBox*      m_play3dSpeed    = nullptr;
+    QLabel*         m_play3dInfo     = nullptr;
+
 #ifdef MYCAM_HAS_OCCT
     OcctViewer*     m_viewer3d = nullptr;
 #endif

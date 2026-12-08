@@ -1001,7 +1001,82 @@ void MainWindow::show3DWindow()
         lay->setSpacing(0);
 
         m_viewer3d = new OcctViewer(win);
-        lay->addWidget(m_viewer3d);
+        lay->addWidget(m_viewer3d, 1);
+
+        // ---- playback strip for the 3D window ----
+        //
+        // The strip in the main window drives the same Playback object, but with the
+        // views in separate windows the user is looking at this one - having to reach
+        // back to the main window to start a simulation defeats the point of a
+        // dedicated 3D window. Both strips stay in sync through updatePlaybackUi().
+        auto* bar3d = new QWidget(win);
+        {
+            auto* h = new QHBoxLayout(bar3d);
+            h->setContentsMargins(6, 4, 6, 4);
+            h->setSpacing(4);
+
+            m_play3dBtn = new QToolButton(bar3d);
+            m_play3dBtn->setText(QStringLiteral("▶ 播放"));
+            m_play3dBtn->setMinimumWidth(76);
+            m_play3dBtn->setToolTip(QStringLiteral("播放 / 暂停刀路仿真"));
+
+            m_play3dResetBtn = new QToolButton(bar3d);
+            m_play3dResetBtn->setText(QStringLiteral("⟲"));
+            m_play3dResetBtn->setToolTip(QStringLiteral("回到起点"));
+
+            m_play3dSlider = new QSlider(Qt::Horizontal, bar3d);
+            m_play3dSlider->setRange(0, 1000);
+
+            m_play3dSpeed = new QComboBox(bar3d);
+            m_play3dSpeed->addItem(QStringLiteral("0.5×"), 0.5);
+            m_play3dSpeed->addItem(QStringLiteral("1×"), 1.0);
+            m_play3dSpeed->addItem(QStringLiteral("5×"), 5.0);
+            m_play3dSpeed->addItem(QStringLiteral("20×"), 20.0);
+            m_play3dSpeed->setCurrentIndex(1);
+            guardWheel(m_play3dSpeed);
+
+            m_play3dInfo = new QLabel(QStringLiteral("—"), bar3d);
+            m_play3dInfo->setMinimumWidth(120);
+            m_play3dInfo->setStyleSheet(
+                QStringLiteral("color:#555c66; font-family:Consolas,monospace; font-size:11px;"));
+
+            h->addWidget(m_play3dBtn);
+            h->addWidget(m_play3dResetBtn);
+            h->addWidget(m_play3dSlider, 1);
+            h->addWidget(m_play3dSpeed);
+            h->addWidget(m_play3dInfo);
+        }
+        lay->addWidget(bar3d);
+
+        connect(m_play3dBtn, &QToolButton::clicked, this, [this]()
+        {
+            if (m_playback.empty())
+                return;
+            m_playback.toggle();
+            updatePlaybackUi();
+        });
+
+        connect(m_play3dResetBtn, &QToolButton::clicked, this, [this]()
+        {
+            m_playback.reset();
+            m_playTimer->stop();
+            applyPlaybackFrame();
+            updatePlaybackUi();
+        });
+
+        connect(m_play3dSlider, &QSlider::sliderMoved, this, [this](int v)
+        {
+            if (m_playback.empty())
+                return;
+            m_playback.seekFraction(static_cast<double>(v) / 1000.0);
+            applyPlaybackFrame();
+            updatePlaybackUi();
+        });
+
+        connect(m_play3dSpeed, &QComboBox::currentIndexChanged, this, [this](int)
+        {
+            m_playback.state().speed = m_play3dSpeed->currentData().toDouble();
+        });
 
         auto* hint = new QLabel(
             QStringLiteral("左键拖动旋转  ·  右键拖动平移  ·  滚轮缩放  ·  "
@@ -1145,40 +1220,70 @@ void MainWindow::updatePlaybackUi()
     if (!m_playBtn || !m_playSlider || !m_playInfo)
         return;
 
-    if (m_playback.empty())
+    // Both strips show the same state; the 3D one may not exist yet.
+    const auto sync = [this](QToolButton* btn, QToolButton* reset,
+                             QSlider* slider, QLabel* info, QComboBox* speed)
     {
-        m_playBtn->setText(QStringLiteral("▶ 播放"));
-        m_playBtn->setEnabled(false);
-        m_playResetBtn->setEnabled(false);
-        m_playSlider->setEnabled(false);
-        m_playInfo->setText(QStringLiteral("—"));
-        return;
-    }
+        if (!btn || !slider || !info)
+            return;
 
-    m_playBtn->setEnabled(true);
-    m_playResetBtn->setEnabled(true);
-    m_playSlider->setEnabled(true);
+        if (m_playback.empty())
+        {
+            btn->setText(QStringLiteral("▶ 播放"));
+            btn->setEnabled(false);
+            if (reset)  reset->setEnabled(false);
+            slider->setEnabled(false);
+            info->setText(QStringLiteral("—"));
+            return;
+        }
 
-    const bool playing = m_playback.state().playing;
-    m_playBtn->setText(playing ? QStringLiteral("⏸ 暂停")
-                               : QStringLiteral("▶ 播放"));
+        btn->setEnabled(true);
+        if (reset)  reset->setEnabled(true);
+        slider->setEnabled(true);
 
-    // Block signals so the programmatic update does not re-seek.
-    const int sliderPos = static_cast<int>(m_playback.progressFraction() * 1000.0);
-    m_playSlider->blockSignals(true);
-    m_playSlider->setValue(sliderPos);
-    m_playSlider->blockSignals(false);
+        const bool playing = m_playback.state().playing;
+        btn->setText(playing ? QStringLiteral("⏸ 暂停")
+                             : QStringLiteral("▶ 播放"));
 
-    const ToolPosition tp = m_playback.toolPosition();
-    const int k = static_cast<int>(m_playback.progressFraction() * 100.0);
+        // Block signals so the programmatic update does not re-seek.
+        const int sliderPos = static_cast<int>(m_playback.progressFraction() * 1000.0);
+        slider->blockSignals(true);
+        slider->setValue(sliderPos);
+        slider->blockSignals(false);
 
-    m_playInfo->setText(QStringLiteral("%1%  X%2 Y%3 Z%4")
-                            .arg(k)
-                            .arg(tp.x, 0, 'f', 1)
-                            .arg(tp.y, 0, 'f', 1)
-                            .arg(tp.z, 0, 'f', 1));
+        const ToolPosition tp = m_playback.toolPosition();
+        const int k = static_cast<int>(m_playback.progressFraction() * 100.0);
 
-    if (playing && !m_playTimer->isActive())
+        info->setText(QStringLiteral("%1%  X%2 Y%3 Z%4")
+                          .arg(k)
+                          .arg(tp.x, 0, 'f', 1)
+                          .arg(tp.y, 0, 'f', 1)
+                          .arg(tp.z, 0, 'f', 1));
+
+        // Keep the speed selectors in step, without recursing.
+        if (speed)
+        {
+            const double want = m_playback.state().speed;
+            for (int i = 0; i < speed->count(); ++i)
+            {
+                if (std::fabs(speed->itemData(i).toDouble() - want) < 1e-6)
+                {
+                    if (speed->currentIndex() != i)
+                    {
+                        speed->blockSignals(true);
+                        speed->setCurrentIndex(i);
+                        speed->blockSignals(false);
+                    }
+                    break;
+                }
+            }
+        }
+    };
+
+    sync(m_playBtn, m_playResetBtn, m_playSlider, m_playInfo, m_playSpeed);
+    sync(m_play3dBtn, m_play3dResetBtn, m_play3dSlider, m_play3dInfo, m_play3dSpeed);
+
+    if (m_playback.state().playing && !m_playTimer->isActive())
         m_playTimer->start();
 }
 
