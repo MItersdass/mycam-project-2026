@@ -26,6 +26,7 @@ class QCheckBox;
 class QPlainTextEdit;
 class QLabel;
 class QSlider;
+class QStackedWidget;
 class QToolButton;
 class QTimer;
 
@@ -191,12 +192,18 @@ private:
     QLabel*         m_contourLabel = nullptr;
     QLabel*         m_validationLabel = nullptr;
 
-    // The 3D view lives in its own top-level window; see show3DWindow().
+    // The docked 3D page lives in m_viewStack; a second window is optional.
     QWidget*        m_view3dWindow = nullptr;
-    QToolButton*    m_view3dBtn    = nullptr;
-    QString         m_loadedInto3D;   // STEP already loaded into the 3D window
+    QString         m_loadedInto3D;   // STEP already loaded into the 3D views
 
-    // Playback strip inside the 3D window; mirrors the one in the main window.
+    QStackedWidget* m_viewStack = nullptr;
+    QToolButton*    m_btn2d     = nullptr;
+    QToolButton*    m_btn3d     = nullptr;
+
+    // Opens the 3D page in the main window / a second-monitor window.
+    void openSeparate3DWindow();
+
+    // Playback strip inside the separate 3D window; mirrors the docked one.
     QToolButton*    m_play3dBtn      = nullptr;
     QToolButton*    m_play3dResetBtn = nullptr;
     QSlider*        m_play3dSlider   = nullptr;
@@ -204,7 +211,8 @@ private:
     QLabel*         m_play3dInfo     = nullptr;
 
 #ifdef MYCAM_HAS_OCCT
-    OcctViewer*     m_viewer3d = nullptr;
+    OcctViewer*     m_viewer3d      = nullptr;   // docked page
+    OcctViewer*     m_viewer3dExtra = nullptr;   // separate window
 #endif
 
     GCodeHighlighter* m_highlighter = nullptr;

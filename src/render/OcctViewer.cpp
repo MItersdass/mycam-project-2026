@@ -19,6 +19,8 @@
 #include <Aspect_NeutralWindow.hxx>
 #include <Aspect_TypeOfLine.hxx>
 #include <Aspect_TypeOfResize.hxx>
+#include <Image_AlienPixMap.hxx>
+#include <Image_PixMap.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRep_Builder.hxx>
@@ -92,13 +94,20 @@ OcctViewer::OcctViewer(QWidget* parent)
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setAutoFillBackground(false);
+
+    // Off-screen rendering.
+    //
+    // This widget is a NORMAL Qt widget: OCCT renders into its own framebuffer and the
+    // result is copied into a QImage which paintEvent() blits. It deliberately does NOT
+    // use WA_NativeWindow / WA_PaintOnScreen.
+    //
+    // A native child window made OCCT paint into a region Qt does not clip against its
+    // siblings, and inside the main window that produced two failures that could not be
+    // fixed from the outside: any focus change re-showed the 2D page over it, and every
+    // repaint of a neighbouring widget landed on top of the 3D image. Rendering to an
+    // image makes the 3D view an ordinary widget that the layout, the stacked page and
+    // the painting system all handle correctly.
     setAttribute(Qt::WA_OpaquePaintEvent, true);
-
-    // OCCT paints into the native window itself; tell Qt not to composite it.
-    setAttribute(Qt::WA_PaintOnScreen, true);
-    setAttribute(Qt::WA_NativeWindow, true);
-
-    setStyleSheet(QStringLiteral("background-color:#1c1e22;"));
 }
 
 OcctViewer::~OcctViewer() = default;
@@ -106,6 +115,39 @@ OcctViewer::~OcctViewer() = default;
 bool OcctViewer::isReady() const
 {
     return m_impl && m_impl->initialized;
+}
+
+// ---------------------------------------------------------------------------
+// Off-screen rendering
+// ---------------------------------------------------------------------------
+void OcctViewer::renderToImage()
+{
+    if (!m_impl->initialized || m_impl->view.IsNull())
+        return;
+
+    const int w = width();
+    const int h = height();
+    if (w <= 0 || h <= 0)
+        return;
+
+    // Rasterise at the display's device pixel ratio so the image is sharp on a scaled
+    // monitor; paintEvent draws it back into the widget's logical rect.
+    const double dpr = devicePixelRatioF();
+    const int pw = std::max(1, static_cast<int>(w * dpr));
+    const int ph = std::max(1, static_cast<int>(h * dpr));
+
+    Image_AlienPixMap pix;
+    if (!m_impl->view->ToPixMap(pix, pw, ph))
+        return;
+
+    const QImage img(reinterpret_cast<const uchar*>(pix.Data()),
+                     static_cast<int>(pix.SizeX()),
+                     static_cast<int>(pix.SizeY()),
+                     static_cast<int>(pix.SizeRowBytes()),
+                     QImage::Format_RGB32);
+
+    // Deep copy: the pixmap's buffer belongs to OCCT and is reused next frame.
+    m_frame = img.copy();
 }
 
 // ---------------------------------------------------------------------------
@@ -119,18 +161,13 @@ void OcctViewer::ensureInitialized()
     if (width() <= 0 || height() <= 0)
         return;
 
-    // An OpenGL context can only be created against a window that exists on screen.
-    // In a top-level window the widget can be constructed (and even sized) before the
-    // native handle is real, and the driver then binds to a dead drawable - which shows
-    // up as a completely black view. Waiting for the window to be genuinely visible
-    // avoids that; showEvent and the frame path both call back in later.
+    // Its own window must be on screen before an OpenGL context can be created.
     if (!isVisible() || !window() || !window()->isVisible())
         return;
 
     Handle(Aspect_DisplayConnection) disp = new Aspect_DisplayConnection();
 
     Handle(OpenGl_GraphicDriver) driver = new OpenGl_GraphicDriver(disp);
-    // OCCT owns the swap on this window.
     driver->SetBuffersNoSwap(Standard_False);
 
     m_impl->viewer = new V3d_Viewer(driver);
@@ -178,14 +215,9 @@ void OcctViewer::redraw()
     if (!m_impl->initialized || m_impl->view.IsNull())
         return;
 
-    // Keep the OCCT window in step with the widget before every frame, but only
-    // when the size actually changed: MustBeResized() rebuilds the viewport and
-    // doing it 30 times a second would waste the whole frame budget.
-    //
-    // This is needed because Qt can resize this widget without a resizeEvent
-    // reaching it first - the tab widget lays its pages out during its own layout
-    // pass - and OCCT then renders into a viewport smaller than the visible area,
-    // leaving an unpainted black band along the right and bottom edges.
+    // Keep the OCCT window in step with the widget before every frame, but only when
+    // the size actually changed: MustBeResized() rebuilds the viewport and doing it
+    // thirty times a second would waste the whole frame budget.
     if (!m_impl->window.IsNull())
     {
         const double dpr = devicePixelRatioF();
@@ -202,7 +234,11 @@ void OcctViewer::redraw()
         }
     }
 
-    m_impl->view->Redraw();
+    // Render off screen, then ask Qt to blit the result. Drawing directly with
+    // view->Redraw() is impossible here: there is no native window for OCCT to paint
+    // into any more.
+    renderToImage();
+    update();
 }
 
 // ---------------------------------------------------------------------------
@@ -234,56 +270,38 @@ void OcctViewer::paintEvent(QPaintEvent* event)
 {
     Q_UNUSED(event);
 
-    // The window is painted by OCCT. If it is not initialised yet (for example
-    // before the first show), fall back to a plain background so the widget is
-    // not left with garbage.
+    QPainter p(this);
+
+    // First paint: the widget now has a size, so the OCCT context can be created and
+    // a frame produced.
     if (!m_impl->initialized)
     {
+        p.fillRect(rect(), QColor(0x1c, 0x1e, 0x22));
         ensureInitialized();
-        if (!m_impl->initialized)
-        {
-            QPainter p(this);
-            p.fillRect(rect(), QColor(0x1c, 0x1e, 0x22));
-        }
+
+        if (m_impl->initialized && m_frame.isNull())
+            renderToImage();
+
+        if (!m_frame.isNull())
+            p.drawImage(rect(), m_frame);
+
         return;
     }
 
-    // Report the sizes ONCE, on the first real paint. The three numbers must agree:
-    // OCCT's window rectangle has to equal the widget size times the device pixel
-    // ratio, or the viewport covers less than the widget and the remainder stays
-    // unpainted (the black band).
+    if (m_frame.isNull())
+        renderToImage();
+
+    if (m_frame.isNull())
     {
-        static bool reported = false;
-        if (!reported && !m_impl->window.IsNull())
-        {
-            reported = true;
-
-            int wx1 = 0, wy1 = 0, wx2 = 0, wy2 = 0;
-            m_impl->window->Position(wx1, wy1, wx2, wy2);
-
-            const double dpr = devicePixelRatioF();
-
-            QFile f(QStringLiteral("C:/Users/ASUS/Desktop/mycam_3d.log"));
-            if (f.open(QIODevice::WriteOnly | QIODevice::Text))
-            {
-                QTextStream ts(&f);
-                ts << "widget (logical): " << width() << "x" << height() << "\n";
-                ts << "dpr: " << dpr << "\n";
-                ts << "expected (device): " << (width() * dpr) << "x"
-                   << (height() * dpr) << "\n";
-                ts << "window rect: (" << wx1 << "," << wy1 << ")-(" << wx2 << ","
-                   << wy2 << ") => " << (wx2 - wx1) << "x" << (wy2 - wy1) << "\n";
-                ts << "MATCH: "
-                   << (std::abs((wx2 - wx1) - static_cast<int>(width() * dpr)) <= 1 &&
-                       std::abs((wy2 - wy1) - static_cast<int>(height() * dpr)) <= 1
-                           ? "yes"
-                           : "NO")
-                   << "\n";
-            }
-        }
+        p.fillRect(rect(), QColor(0x1c, 0x1e, 0x22));
+        return;
     }
 
-    redraw();
+    // The frame was rasterised at the device pixel ratio; scale it back into the
+    // widget's logical rect. Smooth transform keeps it from looking blocky on a
+    // scaled display.
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.drawImage(rect(), m_frame);
 }
 
 void OcctViewer::resizeEvent(QResizeEvent* event)
