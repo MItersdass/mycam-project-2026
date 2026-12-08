@@ -1,4 +1,4 @@
-#include "render/OcctViewer.h"
+﻿#include "render/OcctViewer.h"
 
 #include <QFile>
 #include <QMouseEvent>
@@ -728,6 +728,34 @@ void OcctViewer::mouseDoubleClickEvent(QMouseEvent* event)
 {
     Q_UNUSED(event);
     fitAll();
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard: view presets
+//
+// Free rotation is good for exploring a part but poor for returning to a known
+// orientation. A machinist checks a setup in specific views - top to compare against
+// the drawing, isometric to judge clearance - so number keys make those repeatable.
+// ---------------------------------------------------------------------------
+void OcctViewer::keyPressEvent(QKeyEvent* event)
+{
+    if (!m_impl->initialized)
+    {
+        QWidget::keyPressEvent(event);
+        return;
+    }
+
+    switch (event->key())
+    {
+    case Qt::Key_1: viewTop();       event->accept(); return;
+    case Qt::Key_2: viewFront();     event->accept(); return;
+    case Qt::Key_3: viewRight();     event->accept(); return;
+    case Qt::Key_0: viewIsometric(); event->accept(); return;
+    case Qt::Key_F: fitAll();        event->accept(); return;
+    default: break;
+    }
+
+    QWidget::keyPressEvent(event);
 }
 
 } // namespace cam

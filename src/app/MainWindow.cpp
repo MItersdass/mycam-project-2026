@@ -742,6 +742,56 @@ void MainWindow::buildMenu()
         });
     }
 
+#ifdef MYCAM_HAS_OCCT
+    viewMenu->addSeparator();
+
+    // View presets. Free rotation is good for exploring a part but poor for returning
+    // to a known orientation, and checking a setup means looking at specific views:
+    // top to compare against the drawing, isometric to judge clearance.
+    {
+        auto addViewAction = [this, viewMenu](const QString& text,
+                                              const QKeySequence& key,
+                                              void (OcctViewer::*fn)())
+        {
+            QAction* act = viewMenu->addAction(text);
+            act->setShortcut(key);
+
+            connect(act, &QAction::triggered, this, [this, fn]()
+            {
+                if (!m_viewer3d)
+                    return;
+
+                // Switch to the 3D tab, otherwise the change happens off screen.
+                for (int i = 0; i < m_viewTabs->count(); ++i)
+                {
+                    if (m_viewTabs->widget(i) == m_viewer3d)
+                    {
+                        m_viewTabs->setCurrentIndex(i);
+                        break;
+                    }
+                }
+
+                (m_viewer3d->*fn)();
+            });
+        };
+
+        // Ctrl+digit, not a bare digit: a bare 1/2/3 shortcut would fire while the user
+        // is typing a diameter into a spin box. The 3D widget itself also accepts bare
+        // digits once it has focus (see OcctViewer::keyPressEvent), which is the fast
+        // path for someone already working in that view.
+        addViewAction(QStringLiteral("3D 顶视(&T)"),
+                      QKeySequence(QStringLiteral("Ctrl+1")), &OcctViewer::viewTop);
+        addViewAction(QStringLiteral("3D 前视(&F)"),
+                      QKeySequence(QStringLiteral("Ctrl+2")), &OcctViewer::viewFront);
+        addViewAction(QStringLiteral("3D 右视(&R)"),
+                      QKeySequence(QStringLiteral("Ctrl+3")), &OcctViewer::viewRight);
+        addViewAction(QStringLiteral("3D 轴测(&I)"),
+                      QKeySequence(QStringLiteral("Ctrl+0")), &OcctViewer::viewIsometric);
+        addViewAction(QStringLiteral("3D 适应窗口(&A)"),
+                      QKeySequence(QStringLiteral("Ctrl+F")), &OcctViewer::fitAll);
+    }
+#endif
+
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("帮助(&H)"));
     QAction* actAbout = helpMenu->addAction(QStringLiteral("关于(&A)"));
     connect(actAbout, &QAction::triggered, this, [this]()
