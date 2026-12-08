@@ -1,4 +1,4 @@
-#include "app/MainWindow.h"
+﻿#include "app/MainWindow.h"
 
 #include <QAction>
 #include <QApplication>
@@ -7,6 +7,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -68,6 +69,39 @@ Contour defaultContour()
     };
 }
 
+// Keeps the mouse wheel from changing a value just because the cursor passed over it.
+//
+// Qt gives QAbstractSpinBox and QComboBox wheel behaviour by default: scrolling the
+// parameter panel would silently raise or lower whatever field happened to be under the
+// pointer, and every such change triggers a toolpath regeneration. The value must only
+// change when the user deliberately edits it, so wheel events are swallowed and left
+// unhandled - the enclosing scroll area then scrolls the panel as the user intended.
+class WheelGuard : public QObject
+{
+public:
+    explicit WheelGuard(QObject* parent = nullptr) : QObject(parent) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Wheel)
+        {
+            event->ignore();
+            return true;   // not for us: do not let the widget act on it
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+// Installs the guard on a widget. Kept in one place so every numeric field in the
+// parameter panel behaves the same way.
+void guardWheel(QWidget* w)
+{
+    static WheelGuard guard;
+    w->setFocusPolicy(Qt::StrongFocus);   // still focusable by click / Tab
+    w->installEventFilter(&guard);
+}
+
 QDoubleSpinBox* makeDoubleSpin(QWidget* parent, double min, double max,
                                double step, int decimals, const QString& suffix)
 {
@@ -77,6 +111,7 @@ QDoubleSpinBox* makeDoubleSpin(QWidget* parent, double min, double max,
     box->setDecimals(decimals);
     box->setSuffix(suffix);
     box->setKeyboardTracking(false);
+    guardWheel(box);
     return box;
 }
 
@@ -122,6 +157,7 @@ QSpinBox* makeSpin(QWidget* parent, int min, int max, int step, const QString& s
     box->setSingleStep(step);
     if (!suffix.isEmpty())
         box->setSuffix(suffix);
+    guardWheel(box);
     return box;
 }
 
@@ -197,6 +233,7 @@ void MainWindow::buildUi()
         // Material drives the parameter advisories (depth of cut, cutting speed,
         // chip load). It never changes the toolpath itself.
         m_material = new QComboBox(box);
+         guardWheel(m_material);
         {
             const std::vector<Material> mats = allMaterials();
             for (std::size_t i = 0; i < mats.size(); ++i)
@@ -238,6 +275,7 @@ void MainWindow::buildUi()
         auto* form = new QFormLayout(box);
 
         m_strategy = new QComboBox(box);
+         guardWheel(m_strategy);
         m_strategy->addItem(QStringLiteral("轮廓铣（只切边）"), 0);
         m_strategy->addItem(QStringLiteral("挖腔（掏空内部）"), 1);
         m_strategy->addItem(QStringLiteral("钻孔（G81/G83 固定循环）"), 2);
@@ -291,6 +329,7 @@ void MainWindow::buildUi()
         auto* form = new QFormLayout(box);
 
         m_presetBox = new QComboBox(box);
+         guardWheel(m_presetBox);
         m_presetBox->setMinimumWidth(150);
 
         m_presetSave = new QPushButton(QStringLiteral("另存为..."), box);
@@ -399,6 +438,7 @@ void MainWindow::buildUi()
 
         auto* row = new QHBoxLayout();
         m_drillNumber = new QSpinBox(box);
+         guardWheel(m_drillNumber);
         m_drillNumber->setRange(1, 99);
         // Default to a DIFFERENT number from the milling tool: the two are different
         // cutters and sharing a number would silently skip the tool change.
@@ -408,6 +448,7 @@ void MainWindow::buildUi()
                                                  "两者相同时不会重复换刀。"));
 
         m_drillDiameter = new QDoubleSpinBox(box);
+         guardWheel(m_drillDiameter);
         m_drillDiameter->setRange(0.1, 50.0);
         m_drillDiameter->setDecimals(2);
         m_drillDiameter->setSingleStep(0.1);
@@ -426,6 +467,7 @@ void MainWindow::buildUi()
         auto* row2 = new QHBoxLayout();
 
         m_drillSpeed = new QSpinBox(box);
+         guardWheel(m_drillSpeed);
         m_drillSpeed->setRange(100, 30000);
         m_drillSpeed->setValue(3000);
         m_drillSpeed->setSingleStep(100);
@@ -435,6 +477,7 @@ void MainWindow::buildUi()
             QStringLiteral("钻孔转速。Ø3.5 钻铝约 3000-5000 rpm。"));
 
         m_drillFeed = new QDoubleSpinBox(box);
+         guardWheel(m_drillFeed);
         m_drillFeed->setRange(1.0, 2000.0);
         m_drillFeed->setDecimals(0);
         m_drillFeed->setValue(100.0);
@@ -918,21 +961,31 @@ void MainWindow::show3DWindow()
         lay->addWidget(hint);
 
         m_view3dWindow = win;
-
-        // Load the model that is already open in the main window.
-        if (!m_stepPath.isEmpty())
-            m_viewer3d->loadStep(m_stepPath);
     }
 
     m_view3dWindow->show();
     m_view3dWindow->raise();
     m_view3dWindow->activateWindow();
 
-    // The OCCT window is created on first show with a real size, which happens after
-    // this returns; applying a frame now would land on an uninitialised view.
+    // Load the model only once the view is live.
+    //
+    // loadStep() needs an initialised OCCT context, and inside a top-level window that
+    // context exists only after the window has been mapped. Loading at construction
+    // time silently did nothing, which is why the new window came up black. Deferring
+    // to the next event loop tick gives ensureInitialized() its chance first.
     QTimer::singleShot(0, this, [this]()
     {
-        if (m_viewer3d && m_viewer3d->isReady())
+        if (!m_viewer3d || !m_view3dWindow || !m_view3dWindow->isVisible())
+            return;
+
+        if (m_loadedInto3D != m_stepPath && !m_stepPath.isEmpty() &&
+            m_viewer3d->isReady())
+        {
+            if (m_viewer3d->loadStep(m_stepPath).isEmpty())
+                m_loadedInto3D = m_stepPath;
+        }
+
+        if (m_viewer3d->isReady())
             applyPlaybackFrame();
     });
 
@@ -1812,14 +1865,24 @@ void MainWindow::onLoadStep()
     m_preview->setHoles(sel.holes);
 
 #ifdef MYCAM_HAS_OCCT
-    // Load the same STEP file into the 3D view.
-    if (m_viewer3d)
+    // Load the same STEP file into the 3D view, if that window is already open and
+    // initialised. When it is not, show3DWindow() loads it on open.
+    if (m_viewer3d && m_view3dWindow && m_view3dWindow->isVisible() &&
+        m_viewer3d->isReady())
     {
         const QString err = m_viewer3d->loadStep(file);
         if (!err.isEmpty())
         {
             statusBar()->showMessage(QStringLiteral("3D 视图加载失败：%1").arg(err), 8000);
         }
+        else
+        {
+            m_loadedInto3D = file;
+        }
+    }
+    else
+    {
+        m_loadedInto3D.clear();
     }
 #endif
 

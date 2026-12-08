@@ -1,8 +1,9 @@
-﻿#include "render/OcctViewer.h"
+#include "render/OcctViewer.h"
 
 #include <QFile>
 #include <QMouseEvent>
 #include <QTextStream>
+#include <QTimer>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QResizeEvent>
@@ -118,6 +119,14 @@ void OcctViewer::ensureInitialized()
     if (width() <= 0 || height() <= 0)
         return;
 
+    // An OpenGL context can only be created against a window that exists on screen.
+    // In a top-level window the widget can be constructed (and even sized) before the
+    // native handle is real, and the driver then binds to a dead drawable - which shows
+    // up as a completely black view. Waiting for the window to be genuinely visible
+    // avoids that; showEvent and the frame path both call back in later.
+    if (!isVisible() || !window() || !window()->isVisible())
+        return;
+
     Handle(Aspect_DisplayConnection) disp = new Aspect_DisplayConnection();
 
     Handle(OpenGl_GraphicDriver) driver = new OpenGl_GraphicDriver(disp);
@@ -202,7 +211,23 @@ void OcctViewer::redraw()
 void OcctViewer::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+
+    // Try now, and again once the window is mapped.
+    //
+    // For a top-level window Qt may deliver showEvent before the native handle is
+    // usable for an OpenGL context, so the first attempt can no-op. The deferred retry
+    // runs after the window manager has mapped it, when the driver can bind safely.
     ensureInitialized();
+
+    if (!m_impl->initialized)
+    {
+        QTimer::singleShot(0, this, [this]()
+        {
+            ensureInitialized();
+            if (m_impl->initialized)
+                redraw();
+        });
+    }
 }
 
 void OcctViewer::paintEvent(QPaintEvent* event)

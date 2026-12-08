@@ -194,6 +194,7 @@ private:
     // The 3D view lives in its own top-level window; see show3DWindow().
     QWidget*        m_view3dWindow = nullptr;
     QToolButton*    m_view3dBtn    = nullptr;
+    QString         m_loadedInto3D;   // STEP already loaded into the 3D window
 
 #ifdef MYCAM_HAS_OCCT
     OcctViewer*     m_viewer3d = nullptr;
