@@ -15,8 +15,11 @@
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_NeutralWindow.hxx>
 #include <Aspect_TypeOfLine.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRep_Builder.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Dir.hxx>
 #include <IFSelect_ReturnStatus.hxx>
 #include <OpenGl_GraphicDriver.hxx>
 #include <Prs3d_Drawer.hxx>
@@ -47,6 +50,11 @@ struct OcctViewer::Impl
     Handle(AIS_Shape) modelShape;
     Handle(AIS_Shape) toolpathCut;
     Handle(AIS_Shape) toolpathRapid;
+
+    // Playback objects, rebuilt on every frame. A cylinder plus a few hundred edges
+    // is cheap enough, and rebuilding avoids stale presentations accumulating.
+    Handle(AIS_Shape) toolBody;
+    Handle(AIS_Shape) traversedPath;
 
     // interaction state
     double lastX   = 0.0;
@@ -344,6 +352,139 @@ void OcctViewer::clearAll()
     m_impl->modelShape.Nullify();
     m_impl->toolpathCut.Nullify();
     m_impl->toolpathRapid.Nullify();
+    m_impl->toolBody.Nullify();
+    m_impl->traversedPath.Nullify();
+    m_toolVisible = false;
+    redraw();
+}
+
+// ---------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------
+void OcctViewer::setToolPosition(double x, double y, double z,
+                                 double radius, double length)
+{
+    ensureInitialized();
+    if (!m_impl->initialized)
+        return;
+
+    // Remove the previous body first: the tool moves every frame and leaving old
+    // copies behind would draw a solid trail of cylinders.
+    if (!m_impl->toolBody.IsNull())
+    {
+        m_impl->context->Remove(m_impl->toolBody, Standard_False);
+        m_impl->toolBody.Nullify();
+    }
+
+    if (radius <= 0.0 || length <= 0.0)
+        return;
+
+    // A cylinder standing on the tool tip: base at (x,y,z), top `length` above. The
+    // tip is what touches the part, so the body must grow UPWARD from it.
+    const gp_Ax2 axis(gp_Pnt(x, y, z), gp_Dir(0.0, 0.0, 1.0));
+    const TopoDS_Shape cyl =
+        BRepPrimAPI_MakeCylinder(axis, radius, length).Shape();
+
+    Handle(AIS_Shape) obj = new AIS_Shape(cyl);
+    obj->SetColor(Quantity_Color(0.95, 0.35, 0.20, Quantity_TOC_RGB));
+    obj->SetDisplayMode(AIS_Shaded);
+
+    // Transparent so the cutter does not hide the geometry under it.
+    obj->SetTransparency(0.35);
+
+    // Draw on top: the tool must stay visible inside a pocket.
+    obj->SetZLayer(Graphic3d_ZLayerId_Topmost);
+
+    m_impl->context->Display(obj, Standard_False);
+    m_impl->toolBody   = obj;
+    m_toolVisible      = true;
+
+    redraw();
+}
+
+void OcctViewer::hideTool()
+{
+    if (!m_impl->initialized)
+        return;
+
+    if (!m_impl->toolBody.IsNull())
+    {
+        m_impl->context->Remove(m_impl->toolBody, Standard_False);
+        m_impl->toolBody.Nullify();
+    }
+
+    m_toolVisible = false;
+    redraw();
+}
+
+void OcctViewer::setTraversedPath(const std::vector<PathSegment>& segments)
+{
+    ensureInitialized();
+    if (!m_impl->initialized)
+        return;
+
+    if (!m_impl->traversedPath.IsNull())
+    {
+        m_impl->context->Remove(m_impl->traversedPath, Standard_False);
+        m_impl->traversedPath.Nullify();
+    }
+
+    if (segments.empty())
+    {
+        redraw();
+        return;
+    }
+
+    TopoDS_Compound comp;
+    BRep_Builder builder;
+    builder.MakeCompound(comp);
+
+    int count = 0;
+    for (const PathSegment& s : segments)
+    {
+        const double dx = s.x2 - s.x1;
+        const double dy = s.y2 - s.y1;
+        const double dz = s.z2 - s.z1;
+        if (std::sqrt(dx * dx + dy * dy + dz * dz) < 1e-9)
+            continue;
+
+        builder.Add(comp, BRepBuilderAPI_MakeEdge(
+                              gp_Pnt(s.x1, s.y1, s.z1),
+                              gp_Pnt(s.x2, s.y2, s.z2)).Edge());
+        ++count;
+    }
+
+    if (count == 0)
+    {
+        redraw();
+        return;
+    }
+
+    Handle(AIS_Shape) obj = new AIS_Shape(comp);
+
+    // Brighter than the planned path so the traversed part stands out.
+    obj->SetColor(Quantity_Color(0.25, 0.95, 0.45, Quantity_TOC_RGB));
+    obj->SetDisplayMode(AIS_WireFrame);
+    obj->Attributes()->LineAspect()->SetWidth(3.0);
+    obj->SetZLayer(Graphic3d_ZLayerId_Topmost);
+
+    m_impl->context->Display(obj, Standard_False);
+    m_impl->traversedPath = obj;
+
+    redraw();
+}
+
+void OcctViewer::clearTraversedPath()
+{
+    if (!m_impl->initialized)
+        return;
+
+    if (!m_impl->traversedPath.IsNull())
+    {
+        m_impl->context->Remove(m_impl->traversedPath, Standard_False);
+        m_impl->traversedPath.Nullify();
+    }
+
     redraw();
 }
 

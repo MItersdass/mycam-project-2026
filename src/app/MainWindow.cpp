@@ -557,6 +557,15 @@ void MainWindow::buildUi()
 #ifdef MYCAM_HAS_OCCT
     m_viewer3d = new OcctViewer(this);
     m_viewTabs->addTab(m_viewer3d, QStringLiteral("3D 模型"));
+
+    // The 3D view only creates its OCCT window once it has a size, i.e. once its
+    // tab is shown. Applying the current frame on the tab switch is what makes the
+    // 3D view pick up a simulation that was already in progress.
+    connect(m_viewTabs, &QTabWidget::currentChanged, this, [this](int)
+    {
+        if (m_viewer3d && m_viewer3d->isReady())
+            applyPlaybackFrame();
+    });
 #endif
 
     m_viewTabs->setMinimumWidth(260);
@@ -845,6 +854,13 @@ void MainWindow::applyPlaybackFrame()
     if (m_playback.empty())
     {
         m_preview->clearSimulationOverlay();
+#ifdef MYCAM_HAS_OCCT
+        if (m_viewer3d && m_viewer3d->isReady())
+        {
+            m_viewer3d->clearTraversedPath();
+            m_viewer3d->hideTool();
+        }
+#endif
         return;
     }
 
@@ -857,6 +873,35 @@ void MainWindow::applyPlaybackFrame()
     const double radius = currentTool().radius();
 
     m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
+
+#ifdef MYCAM_HAS_OCCT
+    // Drive the 3D view from the same frame. This is the view that makes a
+    // traverse look like what it is: the cutter visibly lifts above the part before
+    // moving across, which a top-down projection cannot show.
+    if (m_viewer3d && m_viewer3d->isReady())
+    {
+        std::vector<OcctViewer::PathSegment> segs;
+        segs.reserve(traversed.size());
+
+        for (std::size_t i = 1; i < traversed.size(); ++i)
+        {
+            const PathPoint& a = traversed[i - 1];
+            const PathPoint& b = traversed[i];
+
+            OcctViewer::PathSegment s;
+            s.x1 = a.pos.x; s.y1 = a.pos.y; s.z1 = a.pos.z;
+            s.x2 = b.pos.x; s.y2 = b.pos.y; s.z2 = b.pos.z;
+            s.rapid = (b.motion == Motion::Rapid);
+            segs.push_back(s);
+        }
+
+        m_viewer3d->setTraversedPath(segs);
+
+        // Tool body height: twice the diameter looks like a real cutter without
+        // dwarfing the part.
+        m_viewer3d->setToolPosition(tp.x, tp.y, tp.z, radius, radius * 6.0);
+    }
+#endif
 }
 
 void MainWindow::updatePlaybackUi()

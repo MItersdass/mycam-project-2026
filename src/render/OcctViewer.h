@@ -53,6 +53,22 @@ public:
     // Displays a toolpath as 3D lines: cuts solid cyan, rapids dashed grey.
     void setToolpath(const std::vector<PathSegment>& segments);
 
+    // ---- playback ----
+    //
+    // Draws the cutter as a solid cylinder at (x, y, z), where z is the TIP of the
+    // tool. The body extends upward from the tip, so in an isometric view the tool
+    // visibly lifts clear of the part before a traverse - the fact a 2D projection
+    // throws away, which is why an air move across the part looks like a cut there.
+    //
+    // `radius` is the cutter radius; `length` is how far the body is drawn upward.
+    void setToolPosition(double x, double y, double z, double radius, double length);
+    void hideTool();
+    bool toolVisible() const { return m_toolVisible; }
+
+    // Highlights the already-traversed portion of the path in a brighter colour.
+    void setTraversedPath(const std::vector<PathSegment>& segments);
+    void clearTraversedPath();
+
     // Show or hide the G00 traverses. Hidden by default, because a traverse
     // between two contours looks like the tool cutting across the part.
     void setRapidsVisible(bool visible);
@@ -87,6 +103,11 @@ private:
     std::unique_ptr<Impl> m_impl;
 
     bool m_showRapids = false;
+
+    // Playback overlay: the cutter body and the traversed path are separate AIS
+    // objects, kept so they can be removed and re-added without rebuilding the
+    // whole scene (which is what setToolpath does).
+    bool m_toolVisible = false;
 };
 
 } // namespace cam
