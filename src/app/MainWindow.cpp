@@ -654,8 +654,7 @@ void MainWindow::buildUi()
             //
             // A WA_NativeWindow child is not clipped by Qt's sibling painting, so any
             // stale 2D content that was already on screen stays visible over it until
-            // this window is raised and redrawn. Without the explicit raise the user
-            // sees the OLD 2D image even though the 3D page is current.
+            // this window is raised and redrawn.
             m_viewer3d->raise();
             m_viewer3d->repaint();
 
@@ -672,6 +671,14 @@ void MainWindow::buildUi()
                     applyPlaybackFrame();
             });
         });
+
+        // Second line of defence: watch the pages directly.
+        //
+        // currentChanged was not enough on its own - whatever is re-showing the 2D page
+        // does not always go through setCurrentIndex(). An event filter on the preview
+        // catches a Show event no matter who asked for it: if the user's chosen page is
+        // 3D, the preview is hidden again immediately and the 3D view is restored.
+        m_preview->installEventFilter(this);
 #endif
     }
 
@@ -964,6 +971,32 @@ MachiningParams MainWindow::currentParams() const
     params.useArcs         = m_useArcs ? m_useArcs->isChecked() : false;
     params.continuousPocket = m_continuous ? m_continuous->isChecked() : false;
     return params;
+}
+
+// ---------------------------------------------------------------------------
+// View page guard
+// ---------------------------------------------------------------------------
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    // If the user chose the 3D page, the 2D preview must never be shown.
+    //
+    // Two mechanisms were not enough: QStackedWidget::currentChanged did not fire for
+    // whatever re-shows the preview, and setUpdatesEnabled does not affect show().
+    // Catching the Show event at the widget itself is the only place that sees every
+    // path, and it is unconditional - the preview is hidden again the instant it
+    // appears, then the 3D view is raised.
+    if (m_viewer3d && m_viewStack && watched == m_preview &&
+        event->type() == QEvent::Show && m_viewStackWanted == 1)
+    {
+        m_preview->hide();
+
+        m_viewer3d->raise();
+        m_viewer3d->repaint();
+
+        return true;   // swallow the Show
+    }
+
+    return QMainWindow::eventFilter(watched, event);
 }
 
 // ---------------------------------------------------------------------------
