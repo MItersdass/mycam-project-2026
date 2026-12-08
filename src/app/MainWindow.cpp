@@ -849,10 +849,6 @@ void MainWindow::applyPlaybackFrame()
     }
 
     const AnnotatedToolpath traversed = m_playback.traversed();
-    Toolpath points;
-    points.reserve(traversed.size());
-    for (const PathPoint& p : traversed)
-        points.push_back(p.pos);
 
     const ToolPosition tp = m_playback.toolPosition();
 
@@ -860,7 +856,7 @@ void MainWindow::applyPlaybackFrame()
     // program, so an approach that overlaps the part shows up.
     const double radius = currentTool().radius();
 
-    m_preview->setSimulationOverlay(points, true, tp.x, tp.y, tp.z, radius);
+    m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
 }
 
 void MainWindow::updatePlaybackUi()

@@ -59,12 +59,17 @@ public:
     // "spent" colour and the tool is drawn as a disc at the interpolated position
     // along with its Z height. Seeing the tool move is what exposes an ordering
     // mistake: a static picture of a correct-looking path hides it.
-    void setSimulationOverlay(const Toolpath& traversed,
-                              bool            showTool,
-                              double          toolX,
-                              double          toolY,
-                              double          toolZ,
-                              double          toolRadius);
+    //
+    // Rapids are drawn dashed and in a lighter colour. In a top view an air move
+    // between two holes is indistinguishable from a cut straight across the part -
+    // the only difference is height, which a 2D projection throws away - so the line
+    // style has to carry that information instead.
+    void setSimulationOverlay(const AnnotatedToolpath& traversed,
+                              bool                     showTool,
+                              double                   toolX,
+                              double                   toolY,
+                              double                   toolZ,
+                              double                   toolRadius);
     void clearSimulationOverlay();
 
     void clearData();
@@ -91,6 +96,7 @@ private:
 
     // Playback overlay: the already-traversed portion of the path and the tool.
     QVector<QPointF> m_simTraversed;
+    QVector<bool>    m_simSegIsRapid;   // parallel to m_simTraversed
     bool   m_simShowTool  = false;
     double m_simToolX     = 0.0;
     double m_simToolY     = 0.0;

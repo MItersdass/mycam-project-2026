@@ -197,18 +197,30 @@ void ContourPreview::setRapidsVisible(bool visible)
 // ---------------------------------------------------------------------------
 // Playback overlay
 // ---------------------------------------------------------------------------
-void ContourPreview::setSimulationOverlay(const Toolpath& traversed,
-                                          bool            showTool,
-                                          double          toolX,
-                                          double          toolY,
-                                          double          toolZ,
-                                          double          toolRadius)
+void ContourPreview::setSimulationOverlay(const AnnotatedToolpath& traversed,
+                                          bool                     showTool,
+                                          double                   toolX,
+                                          double                   toolY,
+                                          double                   toolZ,
+                                          double                   toolRadius)
 {
     m_simTraversed.clear();
     m_simTraversed.reserve(static_cast<int>(traversed.size()));
+    m_simSegIsRapid.clear();
+    m_simSegIsRapid.reserve(static_cast<int>(traversed.size()));
 
-    for (const Point3& p : traversed)
-        m_simTraversed.append(QPointF(p.x, p.y));
+    // The first point has no incoming move.
+    m_simTraversed.append(QPointF(traversed.empty() ? 0.0 : traversed.front().pos.x,
+                                  traversed.empty() ? 0.0 : traversed.front().pos.y));
+    m_simSegIsRapid.append(false);
+
+    for (std::size_t i = 1; i < traversed.size(); ++i)
+    {
+        m_simTraversed.append(QPointF(traversed[i].pos.x, traversed[i].pos.y));
+        m_simSegIsRapid.append(traversed[i].motion == Motion::Rapid);
+    }
+
+    Q_ASSERT(m_simTraversed.size() == m_simSegIsRapid.size());
 
     m_simShowTool   = showTool;
     m_simToolX      = toolX;
@@ -492,12 +504,19 @@ void ContourPreview::paintEvent(QPaintEvent* /*event*/)
     // cutter radius, so an approach that overlaps the part is visible as such.
     if (!m_simTraversed.isEmpty())
     {
-        QPen spentPen(QColor(90, 170, 255), 2.4);
-        p.setPen(spentPen);
+        QPen cutPen(QColor(90, 170, 255), 2.4);
+
+        QPen airPen(QColor(140, 190, 255), 1.2, Qt::DashLine);
+        airPen.setDashPattern({3.0, 4.0});
+
         p.setBrush(Qt::NoBrush);
 
         for (int i = 1; i < m_simTraversed.size(); ++i)
+        {
+            const bool rapid = (i < m_simSegIsRapid.size()) ? m_simSegIsRapid[i] : false;
+            p.setPen(rapid ? airPen : cutPen);
             p.drawLine(toScreen(m_simTraversed[i - 1]), toScreen(m_simTraversed[i]));
+        }
     }
 
     if (m_simShowTool)
