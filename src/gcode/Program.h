@@ -1,0 +1,115 @@
+#pragma once
+
+// Multi-operation programs.
+//
+// A real part is not made with one tool. The reference part needs a Ø3.5 drill for
+// its four holes and a Ø6 end mill to clear the pocket; emitting those as two
+// separate programs forces the operator to load one, run it, load the other, and
+// keep the tool changes straight by hand.
+//
+// This module turns an ordered list of operations into ONE program:
+//
+//   T1 M06 -> drill cycle -> M05
+//   T2 M06 -> pocket path -> M05 -> M30
+//
+// The same Tool number may appear more than once, in which case the second block
+// reuses the tool already in the spindle and no M06 is emitted. Repeating a change
+// to the tool that is already loaded is a common source of crashes on machines
+// whose tool changer is not randomised.
+//
+// Ordering rule: drill BEFORE milling. A hole drilled into an already-cleared
+// pocket has nothing to start in, and a milling pass after drilling can run
+// straight through the open holes instead of orbiting them.
+
+#include <string>
+#include <vector>
+
+#include "geometry/StepImporter.h"
+#include "model/Tool.h"
+#include "toolpath/Drilling.h"
+
+namespace cam {
+
+enum class OperationType
+{
+    Drill,     // fixed cycle over the model's holes
+    Pocket,    // concentric clearing
+    Contour    // follow the outline
+};
+
+const char* operationTypeName(OperationType t);
+
+// Everything one operation needs. Only the fields matching its type are read.
+struct Operation
+{
+    OperationType type = OperationType::Pocket;
+
+    Tool tool;                        // number + diameter
+
+    // ---- common ----
+    double spindleSpeed = 8000.0;
+    double feedRate     = 800.0;
+    double plungeFeed   = 300.0;
+    double safeZ        = 25.0;
+    double stockTopZ    = 0.0;
+    double finalZ       = -5.0;
+
+    // ---- pocket / contour ----
+    double cutDepth        = 2.0;
+    double stepOverRatio   = 0.7;
+    double radialAllowance = 0.0;
+    bool   climbMilling    = true;
+    bool   useArcs         = true;
+    bool   continuousPocket = true;
+    bool   avoidHoles      = false;
+
+    // ---- drill ----
+    double retractZ          = 2.0;
+    double throughOverTravel = 2.0;
+    double peckDepth         = 0.0;
+
+    // Human-readable label for the UI, e.g. "钻孔 Ø3.5 (T1)".
+    std::string label() const;
+};
+
+struct ProgramOptions
+{
+    bool useG54     = true;
+    int  programNo  = 1000;
+};
+
+struct ProgramResult
+{
+    bool        ok = false;
+    std::string error;
+
+    std::string code;          // the complete program
+    int         lineCount = 0;
+
+    // Per-operation outcome, for reporting which one failed.
+    struct Step
+    {
+        int         index = 0;
+        std::string label;
+        bool        ok = false;
+        std::string error;
+    };
+    std::vector<Step> steps;
+
+    // The combined path for the preview, in program order.
+    AnnotatedToolpath preview;
+};
+
+// Builds the complete program.
+//
+// `holes` and `contour`/`holeLoops` describe the part; each operation picks what it
+// needs. A failure in any operation aborts the whole program rather than emitting
+// half of it, because half a program is worse than none: the operator may not notice
+// that the second tool never ran.
+ProgramResult buildProgram(const std::vector<Operation>& operations,
+                           const std::vector<HoleInfo>&   holes,
+                           const Contour&                 contour,
+                           const std::vector<Contour>&    holeLoops,
+                           const ProgramOptions&          options);
+
+} // namespace cam

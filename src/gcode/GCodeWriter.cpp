@@ -65,6 +65,96 @@ void GCodeWriter::appendBlock(std::string& out, int& lineNo, const GCodeOptions&
 // ---------------------------------------------------------------------------
 // 主生成流程
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Motion-only body for multi-operation programs
+// ---------------------------------------------------------------------------
+std::string GCodeWriter::buildMotionOnly(const AnnotatedToolpath& path,
+                                         const MachiningParams&   params,
+                                         const GCodeOptions&      options) const
+{
+    std::string out;
+    int lineNo = 10;
+
+    // Feed rates are re-stated on EVERY move rather than relying on a modal F from
+    // an earlier operation: after a tool change the previous feed is still active,
+    // and a pocket cut at the drill's 100 mm/min is a crash waiting to happen.
+    Point3 prev{0.0, 0.0, params.safeZ};
+
+    for (std::size_t i = 0; i < path.size(); ++i)
+    {
+        const PathPoint& pp = path[i];
+        const Point3&    p  = pp.pos;
+
+        if (sameXYZ(prev, p))
+            continue;
+
+        const bool sameXYPos = sameXY(prev, p);
+        const bool changedZ  = std::fabs(p.z - prev.z) > 1e-6;
+        const bool changedXY = !sameXYPos;
+
+        switch (pp.motion)
+        {
+        case Motion::Rapid:
+            if (sameXYPos)
+            {
+                appendBlock(out, lineNo, options, "G00 Z" + coord(p.z));
+            }
+            else
+            {
+                std::ostringstream os;
+                os << "G00 X" << coord(p.x) << " Y" << coord(p.y);
+                if (changedZ)
+                    os << " Z" << coord(p.z);
+                appendBlock(out, lineNo, options, os.str());
+            }
+            break;
+
+        case Motion::Plunge:
+        {
+            std::ostringstream os;
+            os << "G01 Z" << coord(p.z) << " F" << coord(params.plungeFeed);
+            if (changedXY)
+                os << " X" << coord(p.x) << " Y" << coord(p.y);
+            appendBlock(out, lineNo, options, os.str());
+            break;
+        }
+
+        case Motion::Cut:
+        default:
+            if (pp.isArc && changedXY)
+            {
+                const double arcI = pp.arc.center.x - prev.x;
+                const double arcJ = pp.arc.center.y - prev.y;
+
+                std::ostringstream os;
+                os << (pp.arc.clockwise ? "G02" : "G03")
+                   << " X" << coord(p.x) << " Y" << coord(p.y);
+                if (changedZ)
+                    os << " Z" << coord(p.z);
+                os << " I" << coord(arcI) << " J" << coord(arcJ)
+                   << " F" << coord(params.feedRate);
+                appendBlock(out, lineNo, options, os.str());
+                break;
+            }
+
+            std::ostringstream os;
+            os << "G01 X" << coord(p.x) << " Y" << coord(p.y);
+            if (changedZ)
+                os << " Z" << coord(p.z);
+            os << " F" << coord(params.feedRate);
+            appendBlock(out, lineNo, options, os.str());
+            break;
+        }
+
+        prev = p;
+    }
+
+    // Retract only: no M05, no G28, no M30 - the program wrapper owns those.
+    appendBlock(out, lineNo, options, "G00 Z" + coord(params.safeZ));
+
+    return out;
+}
+
 std::string GCodeWriter::build(const Toolpath&        path,
                                const Tool&            tool,
                                const MachiningParams& params,
@@ -87,6 +177,20 @@ std::string GCodeWriter::build(const AnnotatedToolpath& path,
 {
     std::string out;
     int lineNo = 10;
+
+    // ---- MotionOnly: this operation inside a larger program ----
+    //
+    // A merged program writes the tool change, spindle start, work offset and
+    // program delimiters once for the whole program. This branch emits the motion
+    // and nothing else, so the merged text cannot contain a second T/M06 or a stray
+    // O number - which is exactly what string-trimming a full program used to leave
+    // behind.
+    const bool motionOnly = (options.scope == GCodeScope::MotionOnly);
+
+    if (motionOnly)
+    {
+        return buildMotionOnly(path, params, options);
+    }
 
     // ---- 程序头 ----
     // 注意：O 号必须位于文件第一行且没有行号前缀，否则 Fanuc 不识别为程序号。

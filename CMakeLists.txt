@@ -183,6 +183,8 @@ list(APPEND APP_SOURCES
     src/gcode/GCodeValidator.h
     src/gcode/ParamCheck.cpp
     src/gcode/ParamCheck.h
+    src/gcode/Program.cpp
+    src/gcode/Program.h
     src/app/PresetStore.cpp
     src/app/PresetStore.h
 )

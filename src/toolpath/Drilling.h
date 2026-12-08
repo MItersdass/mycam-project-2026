@@ -56,6 +56,14 @@ struct DrillParams
     double peckThresholdRatio = 3.0;
 
     bool useG54 = true;
+
+    // Emit only the cycle and the positioning blocks, without the program header,
+    // tool change, spindle commands or M30.
+    //
+    // A merged multi-tool program writes those once for the whole program; emitting
+    // them here too would put a second T/M06 in the middle of the program, which on
+    // a machine with a non-randomised tool changer re-selects a tool already in use.
+    bool motionOnly = false;
 };
 
 struct DrillResult

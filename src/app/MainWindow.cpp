@@ -36,6 +36,7 @@
 #include "app/GCodeHighlighter.h"
 #include "gcode/GCodeValidator.h"
 #include "gcode/ParamCheck.h"
+#include "gcode/Program.h"
 #include "toolpath/LeftoverCheck.h"
 #include "gcode/GCodeWriter.h"
 #include "model/Tool.h"
@@ -353,6 +354,55 @@ void MainWindow::buildUi()
     btnRow->addWidget(btnRect);
     paramLayout->addLayout(btnRow);
 
+    // ---- multi-operation program ----
+    //
+    // One program that changes tools, instead of two programs the operator has to
+    // run in order. The operations are built from the current settings: a drill for
+    // every hole in the model, then a pocket or contour with the tool on screen.
+    {
+        auto* box = new QGroupBox(QStringLiteral("完整程序（含换刀）"), paramPanel);
+        auto* vbox = new QVBoxLayout(box);
+
+        auto* hint = new QLabel(
+            QStringLiteral("按当前参数生成一个包含多道工序的程序：\n"
+                           "先钻孔（模型里的所有圆柱孔），再铣削（当前刀路）。\n"
+                           "两道工序自动换刀，只需一个文件。"),
+            box);
+        hint->setWordWrap(true);
+        hint->setStyleSheet(QStringLiteral("color:#555c66; font-size:11px;"));
+        vbox->addWidget(hint);
+
+        auto* row = new QHBoxLayout();
+        m_drillNumber = new QSpinBox(box);
+        m_drillNumber->setRange(1, 99);
+        m_drillNumber->setValue(1);
+        m_drillNumber->setPrefix(QStringLiteral("钻头 T"));
+        m_drillNumber->setToolTip(QStringLiteral("钻孔工序的刀具号。铣削用「刀具」组的刀具号。\n"
+                                                 "两者相同时不会重复换刀。"));
+
+        m_drillDiameter = new QDoubleSpinBox(box);
+        m_drillDiameter->setRange(0.1, 50.0);
+        m_drillDiameter->setDecimals(2);
+        m_drillDiameter->setSingleStep(0.1);
+        m_drillDiameter->setValue(3.5);
+        m_drillDiameter->setSuffix(QStringLiteral(" mm"));
+        m_drillDiameter->setPrefix(QStringLiteral("Ø"));
+        m_drillDiameter->setToolTip(QStringLiteral("钻头直径，必须不大于孔径。"));
+
+        row->addWidget(m_drillNumber);
+        row->addWidget(m_drillDiameter);
+        vbox->addLayout(row);
+
+        m_buildProgramBtn = new QPushButton(QStringLiteral("生成完整程序（钻孔 + 铣削）"), box);
+        m_buildProgramBtn->setToolTip(
+            QStringLiteral("生成包含换刀的完整 G 代码。需要先导入 STEP 模型。"));
+        connect(m_buildProgramBtn, &QPushButton::clicked,
+                this, [this]() { onBuildProgram(); });
+        vbox->addWidget(m_buildProgramBtn);
+
+        paramLayout->addWidget(box);
+    }
+
     m_validationLabel = new QLabel(paramPanel);
     m_validationLabel->setWordWrap(true);
     m_validationLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -635,6 +685,110 @@ MachiningParams MainWindow::currentParams() const
     params.useArcs         = m_useArcs ? m_useArcs->isChecked() : false;
     params.continuousPocket = m_continuous ? m_continuous->isChecked() : false;
     return params;
+}
+
+// ---------------------------------------------------------------------------
+// Complete program: drill then mill, with a tool change
+// ---------------------------------------------------------------------------
+void MainWindow::onBuildProgram()
+{
+    if (m_holeInfo.empty())
+    {
+        QMessageBox::warning(
+            this, QStringLiteral("无法生成完整程序"),
+            QStringLiteral("没有孔信息。\n\n"
+                           "完整程序需要 STEP 模型里的圆柱孔——请先导入 STEP 文件。\n"
+                           "如果只需要铣削，请用「生成刀路 & G 代码」。"));
+        return;
+    }
+
+    const Tool mill  = currentTool();
+    const Tool drill = [this]()
+    {
+        Tool t;
+        t.number   = m_drillNumber ? m_drillNumber->value() : 1;
+        t.diameter = m_drillDiameter ? m_drillDiameter->value() : 3.5;
+        return t;
+    }();
+
+    const MachiningParams params = currentParams();
+
+    // ---- operation 1: drilling ----
+    Operation opDrill;
+    opDrill.type           = OperationType::Drill;
+    opDrill.tool           = drill;
+    opDrill.spindleSpeed   = params.spindleSpeed;
+    opDrill.feedRate       = params.plungeFeed;
+    opDrill.safeZ          = params.safeZ;
+    opDrill.stockTopZ      = params.stockTopZ;
+    opDrill.retractZ       = 2.0;   // offset above the stock top
+    opDrill.throughOverTravel = 2.0;
+
+    // ---- operation 2: milling ----
+    const int strategyId = m_strategy ? m_strategy->currentData().toInt() : 0;
+
+    Operation opMill;
+    opMill.type             = (strategyId == 1) ? OperationType::Pocket
+                                                : OperationType::Contour;
+    opMill.tool             = mill;
+    opMill.spindleSpeed     = params.spindleSpeed;
+    opMill.feedRate         = params.feedRate;
+    opMill.plungeFeed       = params.plungeFeed;
+    opMill.safeZ            = params.safeZ;
+    opMill.stockTopZ        = params.stockTopZ;
+    opMill.finalZ           = params.finalZ;
+    opMill.cutDepth         = params.cutDepth;
+    opMill.stepOverRatio    = m_stepOver ? (m_stepOver->value() / 100.0) : 0.7;
+    opMill.radialAllowance  = params.radialAllowance;
+    opMill.climbMilling     = params.climbMilling;
+    opMill.useArcs          = params.useArcs;
+    opMill.continuousPocket = params.continuousPocket;
+    opMill.avoidHoles       = m_pocketAvoidHoles && m_pocketAvoidHoles->isChecked();
+
+    // Drilling first: an open hole lets the mill run straight through instead of
+    // orbiting it, and the drill does not have to start in an already-cleared void.
+    const std::vector<Operation> ops{opDrill, opMill};
+
+    ProgramOptions po;
+    po.useG54    = m_useG54 ? m_useG54->isChecked() : true;
+    po.programNo = m_programNo ? m_programNo->value() : 1000;
+
+    const ProgramResult r = buildProgram(ops, m_holeInfo, m_contour, m_holes, po);
+
+    if (!r.ok)
+    {
+        m_gcode->clear();
+        m_summary->setText(QStringLiteral("<span style='color:#c0392b;'>"
+                                          "完整程序生成失败：%1</span>")
+                               .arg(utf8ToQString(r.error)));
+        QMessageBox::warning(this, QStringLiteral("生成失败"),
+                             utf8ToQString(r.error));
+        return;
+    }
+
+    m_gcode->setPlainText(QString::fromUtf8(r.code.c_str()));
+    m_preview->setAnnotatedToolpath(r.preview);
+
+    QString summary;
+    summary += QStringLiteral("完整程序：%1 道工序，%2 行")
+                   .arg(r.steps.size())
+                   .arg(r.lineCount);
+
+    for (const ProgramResult::Step& s : r.steps)
+    {
+        summary += QStringLiteral("<br>%1. %2 %3")
+                       .arg(s.index + 1)
+                       .arg(utf8ToQString(s.label))
+                       .arg(s.ok ? QStringLiteral("✔") : QStringLiteral("✖"));
+    }
+
+    summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
+                              "一个文件包含换刀，按顺序运行即可</span>");
+
+    m_summary->setText(summary);
+    statusBar()->showMessage(QStringLiteral("完整程序已生成 - %1 道工序，%2 行")
+                                 .arg(r.steps.size())
+                                 .arg(r.lineCount));
 }
 
 // ---------------------------------------------------------------------------

@@ -97,6 +97,10 @@ private:
     // Drill-cycle settings assembled from the shared parameter controls.
     DrillParams currentDrillParams() const;
 
+    // Builds one program containing a drill pass and the current milling pass,
+    // with a tool change between them.
+    void onBuildProgram();
+
     // Workpiece material chosen in the UI; drives the parameter advisories.
     Material currentMaterial() const;
 
@@ -134,6 +138,11 @@ private:
     QCheckBox*      m_continuous   = nullptr;   // 挖腔连续下刀
     QCheckBox*      m_pocketAvoidHoles = nullptr;   // 挖腔绕开孔
     QComboBox*      m_material     = nullptr;   // 工件材料（影响参数建议）
+
+    // --- multi-operation program ---
+    QSpinBox*       m_drillNumber   = nullptr;   // drill spindle number
+    QDoubleSpinBox* m_drillDiameter = nullptr;   // drill diameter
+    QPushButton*    m_buildProgramBtn = nullptr;
     QComboBox*      m_presetBox    = nullptr;   // 已保存的参数预设
     QPushButton*    m_presetSave   = nullptr;
     QPushButton*    m_presetDelete = nullptr;

@@ -49,6 +49,7 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
     ${PROJECT_ROOT}/src/gcode/ParamCheck.cpp
+    ${PROJECT_ROOT}/src/gcode/Program.cpp
     ${PROJECT_ROOT}/src/app/PresetStore.cpp
 )
 
@@ -124,6 +125,12 @@ add_executable(drill_test drill_test.cpp ${CORE_SOURCES})
 cam_setup_target(drill_test)
 
 # ---------------------------------------------------------------------------
+# 7. Multi-operation programs: tool changes, per-op settings, abort on failure
+# ---------------------------------------------------------------------------
+add_executable(program_test program_test.cpp ${CORE_SOURCES})
+cam_setup_target(program_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -139,3 +146,4 @@ add_test(NAME arc_test    COMMAND arc_test)
 add_test(NAME preset_test COMMAND preset_test)
 add_test(NAME safety_test COMMAND safety_test)
 add_test(NAME drill_test COMMAND drill_test)
+add_test(NAME program_test COMMAND program_test)

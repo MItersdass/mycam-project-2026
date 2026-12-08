@@ -15,6 +15,20 @@
 namespace cam {
 
 // Post-processor settings.
+// How much of a program to emit.
+//
+// A merged multi-tool program needs each operation's MOTION only: the tool change,
+// spindle start, work offset and program delimiters are written once for the whole
+// program. Cutting those lines out of a complete program afterwards is fragile -
+// the header carries an O number, comments, G21/G90/G40 G49, T/M06, S/M03 and a
+// G91 G28 Z0 footer, and missing any one of them leaves duplicate or stray lines in
+// the middle of the program. Emitting the body directly is the reliable way.
+enum class GCodeScope
+{
+    FullProgram,   // delimiters, header, tool change, footer, M30
+    MotionOnly     // rapids, feeds and the final retract; nothing else
+};
+
 struct GCodeOptions
 {
     int  programNumber   = 1000;   // program number (O)
@@ -25,6 +39,7 @@ struct GCodeOptions
     bool emitLineNumbers = true;   // emit N10 / N20 sequence numbers
     int  lineNumberStep  = 10;     // sequence number increment
     bool emitComments    = true;   // emit ( ... ) comments
+    GCodeScope scope     = GCodeScope::FullProgram;
 };
 
 class GCodeWriter
@@ -56,6 +71,12 @@ public:
                       const GCodeOptions&      options = GCodeOptions()) const;
 
 private:
+    // Emits only the motion of `path` (GCodeScope::MotionOnly). Used when this
+    // operation is one block of a larger multi-tool program.
+    std::string buildMotionOnly(const AnnotatedToolpath& path,
+                                const MachiningParams&   params,
+                                const GCodeOptions&      options) const;
+
     // Appends one block, adding the line number prefix when enabled.
     //
     // NOTE: this cannot be called "emit": Qt defines `emit` as an empty macro

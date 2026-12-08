@@ -148,16 +148,22 @@ DrillResult generateDrilling(const std::vector<HoleInfo>& holes,
     // ---- emit ----
     std::string& g = res.code;
 
-    g += "%\n";
-    g += "O1001 (DRILL " + fmt(drill.diameter, 2) + ")\n";
-    g += "T" + std::to_string(drill.number) + " M06\n";
-    g += "G90 G17";
-    if (params.useG54)
-        g += " G54";
-    g += "\n";
-    g += "G43 H" + std::to_string(drill.number) + " Z" + fmt(params.safeZ, 1) + "\n";
-    g += "S" + fmt(params.spindleSpeed, 0) + " M03\n";
-    g += "M08\n";
+    // A merged multi-tool program supplies the header, tool change and spindle
+    // commands once for the whole program, so this operation contributes only its
+    // motion. Emitting its own T/M06 here would re-select a tool mid-program.
+    if (!params.motionOnly)
+    {
+        g += "%\n";
+        g += "O1001 (DRILL " + fmt(drill.diameter, 2) + ")\n";
+        g += "T" + std::to_string(drill.number) + " M06\n";
+        g += "G90 G17";
+        if (params.useG54)
+            g += " G54";
+        g += "\n";
+        g += "G43 H" + std::to_string(drill.number) + " Z" + fmt(params.safeZ, 1) + "\n";
+        g += "S" + fmt(params.spindleSpeed, 0) + " M03\n";
+        g += "M08\n";
+    }
 
     // Rapids can be collapsed from the clearance plane to the R plane: that is the
     // whole point of a fixed cycle.
@@ -186,10 +192,14 @@ DrillResult generateDrilling(const std::vector<HoleInfo>& holes,
 
     g += "G80\n";
     g += "G00 Z" + fmt(params.safeZ, 1) + "\n";
-    g += "M09\n";
-    g += "M05\n";
-    g += "M30\n";
-    g += "%\n";
+
+    if (!params.motionOnly)
+    {
+        g += "M09\n";
+        g += "M05\n";
+        g += "M30\n";
+        g += "%\n";
+    }
 
     // ---- preview path ----
     //
