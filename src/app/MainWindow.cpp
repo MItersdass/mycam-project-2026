@@ -26,7 +26,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QTextStream>
 #include <QSlider>
@@ -550,40 +550,81 @@ void MainWindow::buildUi()
             m_playSpeed->currentData().toDouble();
     });
 
-    m_viewTabs = new QTabWidget(this);
-    m_viewTabs->addTab(previewTab, QStringLiteral("2D 刀路"));
-
-#ifdef MYCAM_HAS_OCCT
-    m_viewer3d = new OcctViewer(this);
-    m_viewTabs->addTab(m_viewer3d, QStringLiteral("3D 模型"));
-
-    // The 3D view only creates its OCCT window once it has a size, i.e. once its
-    // tab is shown, and that happens during the event loop - after this signal
-    // returns. Deferring by one cycle lets ensureInitialized() run first, so the
-    // frame is applied to a live view instead of being dropped.
-    connect(m_viewTabs, &QTabWidget::currentChanged, this, [this](int)
+    // ---- view switcher ----
+    //
+    // A QStackedWidget driven by explicit buttons, NOT a QTabWidget.
+    //
+    // The 3D page hosts a widget with WA_NativeWindow (OCCT paints into its own
+    // native handle). Inside a QTabWidget that native child makes the tab widget
+    // collapse to its first page on almost every focus change - clicking the
+    // parameter panel, the G-code pane, even the menu bar yanked the user back from
+    // 3D to 2D. A stack never changes its page on its own: only the buttons below do.
+    auto* viewSwitcher = new QWidget(this);
     {
-        QTimer::singleShot(0, this, [this]()
-        {
-            if (m_viewer3d && m_viewer3d->isReady())
-                applyPlaybackFrame();
-        });
-    });
-#endif
-
-    m_viewTabs->setMinimumWidth(260);
-
-    // The tab widget and the playback strip live in one column, so the strip stays
-    // visible whichever view is showing.
-    auto* viewColumn = new QWidget(this);
-    {
-        auto* v = new QVBoxLayout(viewColumn);
+        auto* v = new QVBoxLayout(viewSwitcher);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(0);
-        v->addWidget(m_viewTabs, 1);
+
+        auto* header = new QHBoxLayout();
+        header->setContentsMargins(4, 4, 4, 0);
+        header->setSpacing(2);
+
+        auto* btn2d = new QToolButton(viewSwitcher);
+        btn2d->setText(QStringLiteral("2D 刀路"));
+        btn2d->setCheckable(true);
+        btn2d->setChecked(true);
+        btn2d->setAutoRaise(false);
+
+        auto* btn3d = new QToolButton(viewSwitcher);
+        btn3d->setText(QStringLiteral("3D 模型"));
+        btn3d->setCheckable(true);
+
+        header->addWidget(btn2d);
+        header->addWidget(btn3d);
+        header->addStretch(1);
+        v->addLayout(header);
+
+        m_viewStack = new QStackedWidget(viewSwitcher);
+        m_viewStack->addWidget(previewTab);
+
+#ifdef MYCAM_HAS_OCCT
+        m_viewer3d = new OcctViewer(this);
+        m_viewStack->addWidget(m_viewer3d);
+        btn3d->setEnabled(true);
+#else
+        btn3d->setEnabled(false);
+        btn3d->setToolTip(QStringLiteral("本次构建未启用 OpenCASCADE"));
+#endif
+
+        v->addWidget(m_viewStack, 1);
         v->addWidget(playStrip);
+        viewSwitcher->setMinimumWidth(260);
+
+        connect(btn2d, &QToolButton::clicked, this, [this, btn2d, btn3d]()
+        {
+            m_viewStack->setCurrentIndex(0);
+            btn2d->setChecked(true);
+            btn3d->setChecked(false);
+        });
+
+#ifdef MYCAM_HAS_OCCT
+        connect(btn3d, &QToolButton::clicked, this, [this, btn2d, btn3d]()
+        {
+            m_viewStack->setCurrentIndex(1);
+            btn2d->setChecked(false);
+            btn3d->setChecked(true);
+
+            // The 3D view creates its OCCT window on first show with a real size,
+            // which happens after this returns. Defer one cycle so the frame lands on
+            // a live view.
+            QTimer::singleShot(0, this, [this]()
+            {
+                if (m_viewer3d && m_viewer3d->isReady())
+                    applyPlaybackFrame();
+            });
+        });
+#endif
     }
-    viewColumn->setMinimumWidth(260);
 
     // ---- right: G-code ----
     m_gcode = new QPlainTextEdit(this);
@@ -605,7 +646,7 @@ void MainWindow::buildUi()
     // out when the window is narrow.
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->addWidget(paramScroll);
-    splitter->addWidget(viewColumn);
+    splitter->addWidget(viewSwitcher);
     splitter->addWidget(m_gcode);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
@@ -761,15 +802,9 @@ void MainWindow::buildMenu()
                 if (!m_viewer3d)
                     return;
 
-                // Switch to the 3D tab, otherwise the change happens off screen.
-                for (int i = 0; i < m_viewTabs->count(); ++i)
-                {
-                    if (m_viewTabs->widget(i) == m_viewer3d)
-                    {
-                        m_viewTabs->setCurrentIndex(i);
-                        break;
-                    }
-                }
+                // Switch to the 3D page, otherwise the change happens off screen.
+                if (m_viewStack)
+                    m_viewStack->setCurrentIndex(1);
 
                 (m_viewer3d->*fn)();
             });

@@ -28,7 +28,7 @@ class QLabel;
 class QSlider;
 class QToolButton;
 class QTimer;
-class QTabWidget;
+class QStackedWidget;
 class QComboBox;
 class QPushButton;
 
@@ -173,6 +173,8 @@ private:
 
     // Last path generated, kept so playback survives a repeat generate.
     AnnotatedToolpath m_lastAnnotatedPath;
+
+
     QComboBox*      m_presetBox    = nullptr;   // 已保存的参数预设
     QPushButton*    m_presetSave   = nullptr;
     QPushButton*    m_presetDelete = nullptr;
@@ -186,7 +188,7 @@ private:
     QLabel*         m_summary  = nullptr;
     QLabel*         m_contourLabel = nullptr;
     QLabel*         m_validationLabel = nullptr;
-    QTabWidget*     m_viewTabs = nullptr;
+    QStackedWidget* m_viewStack = nullptr;
 
 #ifdef MYCAM_HAS_OCCT
     OcctViewer*     m_viewer3d = nullptr;
