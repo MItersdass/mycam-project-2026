@@ -338,6 +338,17 @@ QPointF ContourPreview::toWorld(const QPointF& screen) const
 
 void ContourPreview::paintEvent(QPaintEvent* /*event*/)
 {
+    // Nothing to paint while this widget is not the visible page.
+    //
+    // paintEvent can still be delivered (or the widget still be mapped) while the
+    // stacked widget shows the 3D page. This widget's first act is a full-rectangle
+    // fill, and the 3D page is a NATIVE window that Qt does not clip sibling painting
+    // against - so one stray repaint here paints 2D content straight over the OCCT
+    // view. Bailing out early is what keeps the two from fighting over the same
+    // pixels.
+    if (!isVisible())
+        return;
+
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.fillRect(rect(), QColor(28, 30, 34));

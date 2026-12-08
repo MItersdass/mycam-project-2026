@@ -600,8 +600,43 @@ void MainWindow::buildUi()
         v->addWidget(playStrip);
         viewSwitcher->setMinimumWidth(260);
 
+        // Keep the 2D preview from painting over the 3D page.
+        //
+        // The 3D page is a NATIVE window, which Qt does not clip against sibling
+        // painting. Any repaint of the 2D preview - triggered by a parameter change, a
+        // regenerate, a focus event - lands on top of the OCCT output and the user sees
+        // 2D content while the 3D button is still selected. Disabling updates for the
+        // hidden page removes the race entirely; the stack re-enables it on the way
+        // back.
+        connect(m_viewStack, &QStackedWidget::currentChanged, this, [this](int index)
+        {
+            if (m_preview)
+            {
+                const bool show2d = (index == 0);
+                m_preview->setUpdatesEnabled(show2d);
+
+                if (!show2d)
+                {
+                    // Drop anything already queued before the switch.
+                    m_preview->clearSimulationOverlay();
+                }
+                else
+                {
+                    m_preview->update();
+                }
+            }
+
+            if (m_viewStackRestoring || index == m_viewStackWanted)
+                return;
+
+            m_viewStackRestoring = true;
+            m_viewStack->setCurrentIndex(m_viewStackWanted);
+            m_viewStackRestoring = false;
+        });
+
         connect(btn2d, &QToolButton::clicked, this, [this, btn2d, btn3d]()
         {
+            m_viewStackWanted = 0;
             m_viewStack->setCurrentIndex(0);
             btn2d->setChecked(true);
             btn3d->setChecked(false);
@@ -610,16 +645,30 @@ void MainWindow::buildUi()
 #ifdef MYCAM_HAS_OCCT
         connect(btn3d, &QToolButton::clicked, this, [this, btn2d, btn3d]()
         {
+            m_viewStackWanted = 1;
             m_viewStack->setCurrentIndex(1);
             btn2d->setChecked(false);
             btn3d->setChecked(true);
+
+            // Bring the native window to the front and repaint it.
+            //
+            // A WA_NativeWindow child is not clipped by Qt's sibling painting, so any
+            // stale 2D content that was already on screen stays visible over it until
+            // this window is raised and redrawn. Without the explicit raise the user
+            // sees the OLD 2D image even though the 3D page is current.
+            m_viewer3d->raise();
+            m_viewer3d->repaint();
 
             // The 3D view creates its OCCT window on first show with a real size,
             // which happens after this returns. Defer one cycle so the frame lands on
             // a live view.
             QTimer::singleShot(0, this, [this]()
             {
-                if (m_viewer3d && m_viewer3d->isReady())
+                if (!m_viewer3d)
+                    return;
+
+                m_viewer3d->raise();
+                if (m_viewer3d->isReady())
                     applyPlaybackFrame();
             });
         });
@@ -804,7 +853,10 @@ void MainWindow::buildMenu()
 
                 // Switch to the 3D page, otherwise the change happens off screen.
                 if (m_viewStack)
+                {
+                    m_viewStackWanted = 1;
                     m_viewStack->setCurrentIndex(1);
+                }
 
                 (m_viewer3d->*fn)();
             });
@@ -972,7 +1024,11 @@ void MainWindow::applyPlaybackFrame()
     // program, so an approach that overlaps the part shows up.
     const double radius = currentTool().radius();
 
-    m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
+    // Only touch the 2D preview while its page is the visible one. Painting it while
+    // the 3D page is shown would draw over the native OCCT window.
+    const bool show2d = !m_viewStack || (m_viewStack->currentIndex() == 0);
+    if (show2d)
+        m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
 
 #ifdef MYCAM_HAS_OCCT
     // Drive the 3D view from the same frame.

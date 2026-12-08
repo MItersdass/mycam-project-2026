@@ -188,7 +188,9 @@ private:
     QLabel*         m_summary  = nullptr;
     QLabel*         m_contourLabel = nullptr;
     QLabel*         m_validationLabel = nullptr;
-    QStackedWidget* m_viewStack = nullptr;
+    QStackedWidget* m_viewStack          = nullptr;
+    int             m_viewStackWanted     = 0;   // page the user picked
+    bool            m_viewStackRestoring  = false;
 
 #ifdef MYCAM_HAS_OCCT
     OcctViewer*     m_viewer3d = nullptr;
