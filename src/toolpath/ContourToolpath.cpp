@@ -438,16 +438,27 @@ ToolpathResult ContourToolpath::generate(const Contour&         contour,
     // ---- 刀具半径 + 余量 ----
     const double offsetDist = tool.radius() + params.radialAllowance;
 
-    // 外轮廓：材料在内部，刀具中心向轮廓内偏移（负值）
-    // 内轮廓：材料在外部，刀具中心向轮廓外偏移（正值）
-    const double signedOffset = (side == TrimSide::Outside) ? -offsetDist : offsetDist;
+    // The cutter CENTRE always sits one radius inside the contour, whether the
+    // contour is the part outline or a hole:
+    //
+    //   outer boundary  - material is inside, so the centre runs just inside
+    //   hole boundary   - material is outside, so the centre runs just inside too,
+    //                     i.e. inside the VOID. Orbit outside and the cutter widens
+    //                     the hole by two radii.
+    //
+    // The two cases differ only in which side of the path the material lies on,
+    // which is what TrimSide controls - not in the direction of the offset.
+    //
+    // A negative offset collapses as soon as the cutter is wider than the contour,
+    // which is the check that refuses to cut a Ø3.5 hole with a Ø6 end mill.
+    const double signedOffset = -offsetDist;
+    (void)side;
 
     const Contour centerPath = offsetContour(clean, signedOffset);
     if (centerPath.empty())
     {
         std::snprintf(result.error, sizeof(result.error),
-                      "offset collapsed the contour (tool diameter %.2f too large?)",
-                      tool.diameter);
+                      "tool diameter %.2f does not fit in this contour", tool.diameter);
         return result;
     }
 

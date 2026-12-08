@@ -276,11 +276,23 @@ int main()
 
         // Every arc point must be at the correct radius from its own centre.
         //
+        // Every arc point must be at the correct radius from its own centre.
+        //
+        // A hole of radius 10 cut with a Ø6 cutter puts the tool CENTRE on a circle
+        // of radius 10 - 3 = 7: the cutter centre runs inside the void, one radius
+        // in from the wall, so its outer edge grazes the wall and the hole comes out
+        // at its nominal Ø20.
+        //
+        // (An earlier version of this test expected 13, i.e. the centre OUTSIDE the
+        // hole. That orbit widens the hole by two radii - Ø26 from a Ø20 hole - and
+        // is the bug that made a Ø3.5 hole "machinable" with a Ø6 end mill.)
+        //
         // The tolerance has to cover the polygonal discretisation of the source
-        // circle: a 16-segment inner polygon has vertices at radius 10 but chords
-        // that dip to 10*cos(pi/16) = 9.808. Offsetting that polygon outward by
-        // the 3 mm tool radius therefore yields arcs that vary by that same
-        // amount, so the expected radius is a band, not a single number.
+        // circle: a 16-segment polygon has vertices at radius 10 but chords that dip
+        // to 10*cos(pi/16) = 9.808. Offsetting that polygon inward by the 3 mm tool
+        // radius therefore yields arcs that vary by that same amount, so the
+        // expected radius is a band, not a single number.
+        const double expectedRadius = 10.0 - tool.radius();   // 7
         const double squareTol = 10.0 * (1.0 - std::cos(kPi / 16.0));   // 0.192
         int checked = 0;
         int bad = 0;
@@ -294,7 +306,7 @@ int main()
             ++checked;
             const double r = length(Point2{pp.pos.x - pp.arc.center.x,
                                            pp.pos.y - pp.arc.center.y});
-            const double err = std::fabs(r - 13.0);
+            const double err = std::fabs(r - expectedRadius);
             maxErr = std::max(maxErr, err);
             if (err > squareTol + 0.01)
                 ++bad;
@@ -304,6 +316,13 @@ int main()
                     "(discretisation band %.4f mm)\n", checked, maxErr, squareTol);
         check(checked > 0, "arc endpoints were produced");
         check(bad == 0, "every arc endpoint sits on the offset circle");
+
+        // A cutter WIDER than the hole must be refused outright. Before the offset
+        // direction was fixed this generation "succeeded" and emitted a path that
+        // widened a Ø3.5 hole to Ø9.5.
+        const Contour smallHole = makeCircle(0.0, 0.0, 1.75, 16);   // Ø3.5
+        const ToolpathResult tooBig = gen.generate(smallHole, tool, mp, TrimSide::Inside);
+        check(!tooBig.ok, "a Ø6 cutter is refused for a Ø3.5 hole");
     }
 
     std::printf("\nresult: %s (%d failures)\n",
