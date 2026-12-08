@@ -194,6 +194,38 @@ void ContourPreview::setRapidsVisible(bool visible)
     update();
 }
 
+// ---------------------------------------------------------------------------
+// Playback overlay
+// ---------------------------------------------------------------------------
+void ContourPreview::setSimulationOverlay(const Toolpath& traversed,
+                                          bool            showTool,
+                                          double          toolX,
+                                          double          toolY,
+                                          double          toolZ,
+                                          double          toolRadius)
+{
+    m_simTraversed.clear();
+    m_simTraversed.reserve(static_cast<int>(traversed.size()));
+
+    for (const Point3& p : traversed)
+        m_simTraversed.append(QPointF(p.x, p.y));
+
+    m_simShowTool   = showTool;
+    m_simToolX      = toolX;
+    m_simToolY      = toolY;
+    m_simToolZ      = toolZ;
+    m_simToolRadius = toolRadius;
+
+    update();
+}
+
+void ContourPreview::clearSimulationOverlay()
+{
+    m_simTraversed.clear();
+    m_simShowTool = false;
+    update();
+}
+
 void ContourPreview::setLeftoverRegions(const std::vector<Contour>& regions)
 {
     m_leftover.clear();
@@ -453,6 +485,46 @@ void ContourPreview::paintEvent(QPaintEvent* /*event*/)
         p.drawEllipse(s, 4.5, 4.5);
     }
 
+    // ---- playback overlay ----
+    //
+    // Drawn on top of the full path: the traversed portion in a spent colour and the
+    // tool as a filled disc at the interpolated position. The tool disc uses the real
+    // cutter radius, so an approach that overlaps the part is visible as such.
+    if (!m_simTraversed.isEmpty())
+    {
+        QPen spentPen(QColor(90, 170, 255), 2.4);
+        p.setPen(spentPen);
+        p.setBrush(Qt::NoBrush);
+
+        for (int i = 1; i < m_simTraversed.size(); ++i)
+            p.drawLine(toScreen(m_simTraversed[i - 1]), toScreen(m_simTraversed[i]));
+    }
+
+    if (m_simShowTool)
+    {
+        const QPointF t = toScreen(QPointF(m_simToolX, m_simToolY));
+        const double r = std::max(3.0, m_simToolRadius * m_scale);
+
+        p.setPen(QPen(QColor(255, 90, 60), 1.6));
+        p.setBrush(QColor(255, 90, 60, 60));
+        p.drawEllipse(t, r, r);
+
+        // Cross-hair through the centre makes the exact centre obvious.
+        p.setPen(QPen(QColor(255, 90, 60), 1.0));
+        p.drawLine(QPointF(t.x() - r * 1.25, t.y()), QPointF(t.x() + r * 1.25, t.y()));
+        p.drawLine(QPointF(t.x(), t.y() - r * 1.25), QPointF(t.x(), t.y() + r * 1.25));
+
+        // Z readout next to the tool.
+        p.setPen(QColor(255, 150, 120));
+        QFont zf = font();
+        zf.setPointSize(9);
+        zf.setBold(true);
+        p.setFont(zf);
+        p.drawText(QPointF(t.x() + r + 6.0, t.y() - r - 2.0),
+                   QStringLiteral("Z%1").arg(m_simToolZ, 0, 'f', 2));
+        p.setFont(font());
+    }
+
     // ---- overlay text ----
     p.setPen(QColor(150, 156, 166));
     QFont f = font();
@@ -484,6 +556,8 @@ void ContourPreview::clearData()
     m_rapids.clear();
     m_segmentIsRapid.clear();
     m_leftover.clear();
+    m_simTraversed.clear();
+    m_simShowTool = false;
     m_hasData = false;
     update();
 }

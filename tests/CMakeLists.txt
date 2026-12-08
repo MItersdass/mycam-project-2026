@@ -46,6 +46,7 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/toolpath/ArcFitter.cpp
     ${PROJECT_ROOT}/src/toolpath/LeftoverCheck.cpp
     ${PROJECT_ROOT}/src/toolpath/Drilling.cpp
+    ${PROJECT_ROOT}/src/toolpath/Playback.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
     ${PROJECT_ROOT}/src/gcode/ParamCheck.cpp
@@ -137,6 +138,12 @@ add_executable(validator_test validator_test.cpp ${CORE_SOURCES})
 cam_setup_target(validator_test)
 
 # ---------------------------------------------------------------------------
+# 9. Playback: cursor, interpolation, clamping, traversed prefix
+# ---------------------------------------------------------------------------
+add_executable(playback_test playback_test.cpp ${CORE_SOURCES})
+cam_setup_target(playback_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -154,3 +161,4 @@ add_test(NAME safety_test COMMAND safety_test)
 add_test(NAME drill_test COMMAND drill_test)
 add_test(NAME program_test COMMAND program_test)
 add_test(NAME validator_test COMMAND validator_test)
+add_test(NAME playback_test COMMAND playback_test)

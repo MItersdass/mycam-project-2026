@@ -53,6 +53,20 @@ public:
     void setLeftoverVisible(bool visible);
     bool leftoverVisible() const { return m_leftoverVisible; }
 
+    // ---- playback overlay ----
+    //
+    // While simulating, the part of the path already traversed is drawn in a
+    // "spent" colour and the tool is drawn as a disc at the interpolated position
+    // along with its Z height. Seeing the tool move is what exposes an ordering
+    // mistake: a static picture of a correct-looking path hides it.
+    void setSimulationOverlay(const Toolpath& traversed,
+                              bool            showTool,
+                              double          toolX,
+                              double          toolY,
+                              double          toolZ,
+                              double          toolRadius);
+    void clearSimulationOverlay();
+
     void clearData();
 
 protected:
@@ -74,6 +88,14 @@ private:
     QVector<QPointF>              m_rapids;    // G00 traverses, drawn dashed
     QVector<bool>                 m_segmentIsRapid; // per segment of m_path
     QVector<QVector<QPointF>>     m_leftover;  // uncut regions, drawn in red
+
+    // Playback overlay: the already-traversed portion of the path and the tool.
+    QVector<QPointF> m_simTraversed;
+    bool   m_simShowTool  = false;
+    double m_simToolX     = 0.0;
+    double m_simToolY     = 0.0;
+    double m_simToolZ     = 0.0;
+    double m_simToolRadius = 0.0;
 
     bool m_holesVisible    = true;
     bool m_rapidsVisible   = false;

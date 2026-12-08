@@ -29,7 +29,9 @@
 #include <QTabWidget>
 #include <QStatusBar>
 #include <QTextStream>
+#include <QSlider>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -463,8 +465,94 @@ void MainWindow::buildUi()
     m_preview = new ContourPreview(this);
     m_preview->setMinimumWidth(260);
 
+    // The 2D tab is the preview plus a playback strip underneath: watching the tool
+    // move is how an ordering mistake becomes visible, since a static picture of the
+    // whole path looks equally correct whether it cuts in or out of order.
+    auto* previewTab = new QWidget(this);
+    {
+        auto* v = new QVBoxLayout(previewTab);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(2);
+        v->addWidget(m_preview, 1);
+
+        auto* bar = new QHBoxLayout();
+        bar->setContentsMargins(4, 0, 4, 4);
+
+        m_playBtn = new QToolButton(previewTab);
+        m_playBtn->setText(QStringLiteral("▶ 播放"));
+        m_playBtn->setToolTip(QStringLiteral("播放 / 暂停刀路仿真"));
+        m_playBtn->setMinimumWidth(72);
+
+        m_playResetBtn = new QToolButton(previewTab);
+        m_playResetBtn->setText(QStringLiteral("⟲"));
+        m_playResetBtn->setToolTip(QStringLiteral("回到起点"));
+
+        m_playSlider = new QSlider(Qt::Horizontal, previewTab);
+        m_playSlider->setRange(0, 1000);
+        m_playSlider->setValue(0);
+        m_playSlider->setToolTip(QStringLiteral("拖动查看任意位置的刀具位置"));
+
+        m_playSpeed = new QComboBox(previewTab);
+        m_playSpeed->addItem(QStringLiteral("0.5×"), 0.5);
+        m_playSpeed->addItem(QStringLiteral("1×"), 1.0);
+        m_playSpeed->addItem(QStringLiteral("5×"), 5.0);
+        m_playSpeed->addItem(QStringLiteral("20×"), 20.0);
+        m_playSpeed->setCurrentIndex(1);
+        m_playSpeed->setToolTip(QStringLiteral("仿真速度"));
+
+        m_playInfo = new QLabel(QStringLiteral("—"), previewTab);
+        m_playInfo->setMinimumWidth(110);
+        m_playInfo->setStyleSheet(
+            QStringLiteral("color:#555c66; font-family:Consolas,monospace; font-size:11px;"));
+
+        bar->addWidget(m_playBtn);
+        bar->addWidget(m_playResetBtn);
+        bar->addWidget(m_playSlider, 1);
+        bar->addWidget(m_playSpeed);
+        bar->addWidget(m_playInfo);
+
+        v->addLayout(bar);
+    }
+
+    // Ticker for the simulation. It only runs while playing, so an idle window does
+    // not repaint sixty times a second.
+    m_playTimer = new QTimer(this);
+    m_playTimer->setInterval(33);   // ~30 fps
+    connect(m_playTimer, &QTimer::timeout, this, [this]() { onPlaybackTick(); });
+
+    connect(m_playBtn, &QToolButton::clicked, this, [this]()
+    {
+        if (m_playback.empty())
+            return;
+        m_playback.toggle();
+        updatePlaybackUi();
+    });
+
+    connect(m_playResetBtn, &QToolButton::clicked, this, [this]()
+    {
+        m_playback.reset();
+        m_playTimer->stop();
+        applyPlaybackFrame();
+        updatePlaybackUi();
+    });
+
+    connect(m_playSlider, &QSlider::sliderMoved, this, [this](int v)
+    {
+        if (m_playback.empty())
+            return;
+        m_playback.seekFraction(static_cast<double>(v) / 1000.0);
+        applyPlaybackFrame();
+        updatePlaybackUi();
+    });
+
+    connect(m_playSpeed, &QComboBox::currentIndexChanged, this, [this](int)
+    {
+        m_playback.state().speed =
+            m_playSpeed->currentData().toDouble();
+    });
+
     m_viewTabs = new QTabWidget(this);
-    m_viewTabs->addTab(m_preview, QStringLiteral("2D 刀路"));
+    m_viewTabs->addTab(previewTab, QStringLiteral("2D 刀路"));
 
 #ifdef MYCAM_HAS_OCCT
     m_viewer3d = new OcctViewer(this);
@@ -718,6 +806,106 @@ MachiningParams MainWindow::currentParams() const
 }
 
 // ---------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------
+void MainWindow::loadPlayback(const AnnotatedToolpath& path)
+{
+    m_lastAnnotatedPath = path;
+    m_playback.setPath(path);
+
+    if (!m_playTimer->isActive())
+        m_playTimer->stop();
+
+    applyPlaybackFrame();
+    updatePlaybackUi();
+}
+
+void MainWindow::onPlaybackTick()
+{
+    if (!m_playback.state().playing)
+    {
+        m_playTimer->stop();
+        return;
+    }
+
+    // Advance by the real elapsed interval, so a dropped frame does not slow the
+    // simulation down.
+    const double dt = m_playTimer->interval() / 1000.0;
+    m_playback.advance(dt);
+
+    applyPlaybackFrame();
+    updatePlaybackUi();
+
+    if (!m_playback.state().playing)
+        m_playTimer->stop();
+}
+
+void MainWindow::applyPlaybackFrame()
+{
+    if (m_playback.empty())
+    {
+        m_preview->clearSimulationOverlay();
+        return;
+    }
+
+    const AnnotatedToolpath traversed = m_playback.traversed();
+    Toolpath points;
+    points.reserve(traversed.size());
+    for (const PathPoint& p : traversed)
+        points.push_back(p.pos);
+
+    const ToolPosition tp = m_playback.toolPosition();
+
+    // The disc uses the milling tool's radius: it is the widest cutter in the
+    // program, so an approach that overlaps the part shows up.
+    const double radius = currentTool().radius();
+
+    m_preview->setSimulationOverlay(points, true, tp.x, tp.y, tp.z, radius);
+}
+
+void MainWindow::updatePlaybackUi()
+{
+    if (!m_playBtn || !m_playSlider || !m_playInfo)
+        return;
+
+    if (m_playback.empty())
+    {
+        m_playBtn->setText(QStringLiteral("▶ 播放"));
+        m_playBtn->setEnabled(false);
+        m_playResetBtn->setEnabled(false);
+        m_playSlider->setEnabled(false);
+        m_playInfo->setText(QStringLiteral("—"));
+        return;
+    }
+
+    m_playBtn->setEnabled(true);
+    m_playResetBtn->setEnabled(true);
+    m_playSlider->setEnabled(true);
+
+    const bool playing = m_playback.state().playing;
+    m_playBtn->setText(playing ? QStringLiteral("⏸ 暂停")
+                               : QStringLiteral("▶ 播放"));
+
+    // Block signals so the programmatic update does not re-seek.
+    const int sliderPos = static_cast<int>(m_playback.progressFraction() * 1000.0);
+    m_playSlider->blockSignals(true);
+    m_playSlider->setValue(sliderPos);
+    m_playSlider->blockSignals(false);
+
+    const ToolPosition tp = m_playback.toolPosition();
+    const int k = static_cast<int>(m_playback.progressFraction() * 100.0);
+
+    m_playInfo->setText(QStringLiteral("%1%  X%2 Y%3 Z%4")
+                            .arg(k)
+                            .arg(tp.x, 0, 'f', 1)
+                            .arg(tp.y, 0, 'f', 1)
+                            .arg(tp.z, 0, 'f', 1));
+
+    if (playing && !m_playTimer->isActive())
+        m_playTimer->start();
+}
+
+// ---------------------------------------------------------------------------
 // Complete program: drill then mill, with a tool change
 // ---------------------------------------------------------------------------
 void MainWindow::onBuildProgram()
@@ -841,6 +1029,7 @@ void MainWindow::onBuildProgram()
 
     m_gcode->setPlainText(QString::fromUtf8(r.code.c_str()));
     m_preview->setAnnotatedToolpath(r.preview);
+    loadPlayback(r.preview);
 
     QString summary;
     summary += QStringLiteral("完整程序：%1 道工序，%2 行")
@@ -932,6 +1121,7 @@ void MainWindow::regenerateDrilling(bool reportErrors)
     // Preview: show the holes and the plunge per hole.
     m_preview->setContour(m_contour);
     m_preview->setAnnotatedToolpath(result.path);
+    loadPlayback(result.path);
 
     // ---- summary ----
     QString summary;
@@ -1083,6 +1273,7 @@ void MainWindow::regenerate(bool reportErrors)
     }
 
     m_preview->setAnnotatedToolpath(result.annotated);
+    loadPlayback(result.annotated);
 
     // ---- machine-safety checks ----
     //

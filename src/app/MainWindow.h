@@ -18,12 +18,15 @@
 #include "geometry/StepImporter.h"
 #include "model/Tool.h"
 #include "toolpath/Drilling.h"
+#include "toolpath/Playback.h"
 
 class QDoubleSpinBox;
 class QSpinBox;
 class QCheckBox;
 class QPlainTextEdit;
 class QLabel;
+class QSlider;
+class QToolButton;
 class QTimer;
 class QTabWidget;
 class QComboBox;
@@ -101,6 +104,19 @@ private:
     // with a tool change between them.
     void onBuildProgram();
 
+    // ---- playback ----
+    //
+    // Loads the current annotated path into the playback engine. Called after every
+    // successful generation so the strip always simulates what is on screen.
+    void loadPlayback(const AnnotatedToolpath& path);
+
+    // One simulation frame: advances the cursor and repaints the overlay.
+    void onPlaybackTick();
+
+    // Pushes the playback state into the preview overlay and the labels.
+    void applyPlaybackFrame();
+    void updatePlaybackUi();
+
     // Workpiece material chosen in the UI; drives the parameter advisories.
     Material currentMaterial() const;
 
@@ -145,6 +161,18 @@ private:
     QSpinBox*       m_drillSpeed    = nullptr;   // drill spindle speed
     QDoubleSpinBox* m_drillFeed     = nullptr;   // drill feed rate
     QPushButton*    m_buildProgramBtn = nullptr;
+
+    // --- playback strip ---
+    Playback        m_playback;
+    QToolButton*    m_playBtn      = nullptr;
+    QToolButton*    m_playResetBtn = nullptr;
+    QSlider*        m_playSlider   = nullptr;
+    QComboBox*      m_playSpeed    = nullptr;
+    QLabel*         m_playInfo     = nullptr;
+    QTimer*         m_playTimer    = nullptr;
+
+    // Last path generated, kept so playback survives a repeat generate.
+    AnnotatedToolpath m_lastAnnotatedPath;
     QComboBox*      m_presetBox    = nullptr;   // 已保存的参数预设
     QPushButton*    m_presetSave   = nullptr;
     QPushButton*    m_presetDelete = nullptr;
