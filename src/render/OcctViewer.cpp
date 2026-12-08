@@ -138,6 +138,29 @@ void OcctViewer::redraw()
 {
     if (!m_impl->initialized || m_impl->view.IsNull())
         return;
+
+    // Keep the OCCT window in step with the widget before every frame, but only
+    // when the size actually changed: MustBeResized() rebuilds the viewport and
+    // doing it 30 times a second would waste the whole frame budget.
+    //
+    // This is needed because Qt can resize this widget without a resizeEvent
+    // reaching it first - the tab widget lays its pages out during its own layout
+    // pass - and OCCT then renders into a viewport smaller than the visible area,
+    // leaving an unpainted black band along the right and bottom edges.
+    if (!m_impl->window.IsNull())
+    {
+        const int w = width();
+        const int h = height();
+
+        if (w > 0 && h > 0 && (w != m_syncedWidth || h != m_syncedHeight))
+        {
+            m_impl->window->SetSize(w, h);
+            m_impl->view->MustBeResized();
+            m_syncedWidth  = w;
+            m_syncedHeight = h;
+        }
+    }
+
     m_impl->view->Redraw();
 }
 
@@ -182,7 +205,11 @@ void OcctViewer::resizeEvent(QResizeEvent* event)
     }
 
     if (!m_impl->window.IsNull())
+    {
         m_impl->window->SetSize(width(), height());
+        m_syncedWidth  = width();
+        m_syncedHeight = height();
+    }
     if (!m_impl->view.IsNull())
     {
         m_impl->view->MustBeResized();
@@ -240,8 +267,24 @@ void OcctViewer::setToolpath(const std::vector<PathSegment>& segments)
     if (!m_impl->initialized)
         return;
 
-    // Rebuild everything: the model plus the two toolpath compounds.
-    m_impl->context->RemoveAll(Standard_False);
+    // Rebuild the model and the two toolpath compounds.
+    //
+    // This removes ONLY the objects it owns. A blanket RemoveAll would also delete
+    // the playback overlay (the tool body and the traversed highlight), which is
+    // redrawn on a timer and must survive a toolpath refresh - clearing the scene
+    // wholesale was why the 3D view went blank as soon as a new path was generated
+    // while a simulation was loaded.
+    const auto removeIfShown = [this](Handle(AIS_Shape)& obj)
+    {
+        if (!obj.IsNull())
+        {
+            m_impl->context->Remove(obj, Standard_False);
+            obj.Nullify();
+        }
+    };
+
+    removeIfShown(m_impl->toolpathCut);
+    removeIfShown(m_impl->toolpathRapid);
 
     if (!m_impl->modelShape.IsNull())
         m_impl->context->Display(m_impl->modelShape, AIS_Shaded, -1, Standard_False);

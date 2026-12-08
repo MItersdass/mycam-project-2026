@@ -559,12 +559,16 @@ void MainWindow::buildUi()
     m_viewTabs->addTab(m_viewer3d, QStringLiteral("3D 模型"));
 
     // The 3D view only creates its OCCT window once it has a size, i.e. once its
-    // tab is shown. Applying the current frame on the tab switch is what makes the
-    // 3D view pick up a simulation that was already in progress.
+    // tab is shown, and that happens during the event loop - after this signal
+    // returns. Deferring by one cycle lets ensureInitialized() run first, so the
+    // frame is applied to a live view instead of being dropped.
     connect(m_viewTabs, &QTabWidget::currentChanged, this, [this](int)
     {
-        if (m_viewer3d && m_viewer3d->isReady())
-            applyPlaybackFrame();
+        QTimer::singleShot(0, this, [this]()
+        {
+            if (m_viewer3d && m_viewer3d->isReady())
+                applyPlaybackFrame();
+        });
     });
 #endif
 
@@ -878,28 +882,39 @@ void MainWindow::applyPlaybackFrame()
     // Drive the 3D view from the same frame. This is the view that makes a
     // traverse look like what it is: the cutter visibly lifts above the part before
     // moving across, which a top-down projection cannot show.
-    if (m_viewer3d && m_viewer3d->isReady())
+    if (m_viewer3d)
     {
-        std::vector<OcctViewer::PathSegment> segs;
-        segs.reserve(traversed.size());
-
-        for (std::size_t i = 1; i < traversed.size(); ++i)
+        if (!m_viewer3d->isReady())
         {
-            const PathPoint& a = traversed[i - 1];
-            const PathPoint& b = traversed[i];
-
-            OcctViewer::PathSegment s;
-            s.x1 = a.pos.x; s.y1 = a.pos.y; s.z1 = a.pos.z;
-            s.x2 = b.pos.x; s.y2 = b.pos.y; s.z2 = b.pos.z;
-            s.rapid = (b.motion == Motion::Rapid);
-            segs.push_back(s);
+            // The OCCT window is created lazily, on the first show with a non-zero
+            // size. Driving a view that has not been shown yet would silently do
+            // nothing, so the frame is held until the tab is opened - the tab
+            // switch handler re-applies it.
+            qDebug("MyCAM: 3D view not ready yet, frame deferred");
         }
+        else
+        {
+            std::vector<OcctViewer::PathSegment> segs;
+            segs.reserve(traversed.size());
 
-        m_viewer3d->setTraversedPath(segs);
+            for (std::size_t i = 1; i < traversed.size(); ++i)
+            {
+                const PathPoint& a = traversed[i - 1];
+                const PathPoint& b = traversed[i];
 
-        // Tool body height: twice the diameter looks like a real cutter without
-        // dwarfing the part.
-        m_viewer3d->setToolPosition(tp.x, tp.y, tp.z, radius, radius * 6.0);
+                OcctViewer::PathSegment s;
+                s.x1 = a.pos.x; s.y1 = a.pos.y; s.z1 = a.pos.z;
+                s.x2 = b.pos.x; s.y2 = b.pos.y; s.z2 = b.pos.z;
+                s.rapid = (b.motion == Motion::Rapid);
+                segs.push_back(s);
+            }
+
+            m_viewer3d->setTraversedPath(segs);
+
+            // Tool body height: six radii looks like a real cutter without
+            // dwarfing the part.
+            m_viewer3d->setToolPosition(tp.x, tp.y, tp.z, radius, radius * 6.0);
+        }
     }
 #endif
 }
@@ -1359,6 +1374,13 @@ void MainWindow::regenerate(bool reportErrors)
         }
 
         m_viewer3d->setToolpath(segs);
+
+        // setToolpath rebuilds the whole scene (RemoveAll), which erases the tool
+        // body and the traversed highlight that loadPlayback() had already drawn
+        // earlier in this function. Re-applying the current frame afterwards puts
+        // them back. This ordering bug is why the 3D view showed nothing while the
+        // 2D preview animated.
+        applyPlaybackFrame();
     }
 #endif
 

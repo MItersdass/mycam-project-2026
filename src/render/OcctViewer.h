@@ -108,6 +108,11 @@ private:
     // objects, kept so they can be removed and re-added without rebuilding the
     // whole scene (which is what setToolpath does).
     bool m_toolVisible = false;
+
+    // Last widget size pushed into the OCCT window. Guarding on it keeps
+    // MustBeResized() out of the per-frame path.
+    int m_syncedWidth  = -1;
+    int m_syncedHeight = -1;
 };
 
 } // namespace cam
