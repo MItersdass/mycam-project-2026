@@ -17,6 +17,7 @@
 #include <Aspect_DisplayConnection.hxx>
 #include <Aspect_NeutralWindow.hxx>
 #include <Aspect_TypeOfLine.hxx>
+#include <Aspect_TypeOfResize.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRep_Builder.hxx>
@@ -40,12 +41,28 @@
 namespace cam {
 
 // ---------------------------------------------------------------------------
+// A neutral window that reports an honest resize result.
+//
+// Aspect_NeutralWindow::DoResize() returns Aspect_TOR_UNKNOWN, and OCCT responds to
+// UNKNOWN by keeping the view's previous aspect ratio - which is why the 3D viewport
+// stayed square inside a tall widget and left an unpainted band at the top right.
+//
+// Returning Aspect_TOR_NO_BORDER tells OCCT the whole rectangle is client area with
+// no border to compensate for, so the viewport is stretched to exactly the widget.
+// ---------------------------------------------------------------------------
+class MyCamWindow : public Aspect_NeutralWindow
+{
+public:
+    Aspect_TypeOfResize DoResize() override { return Aspect_TOR_NO_BORDER; }
+};
+
+// ---------------------------------------------------------------------------
 struct OcctViewer::Impl
 {
     Handle(AIS_InteractiveContext) context;
     Handle(V3d_View)               view;
     Handle(V3d_Viewer)             viewer;
-    Handle(Aspect_NeutralWindow)   window;
+    Handle(MyCamWindow)            window;
 
     bool initialized = false;
 
@@ -114,7 +131,7 @@ void OcctViewer::ensureInitialized()
     m_impl->context = new AIS_InteractiveContext(m_impl->viewer);
     m_impl->view = m_impl->viewer->CreateView();
 
-    m_impl->window = new Aspect_NeutralWindow();
+    m_impl->window = new MyCamWindow();
     m_impl->window->SetNativeHandle(
         reinterpret_cast<Aspect_Drawable>(winId()));
 
@@ -213,12 +230,19 @@ void OcctViewer::resizeEvent(QResizeEvent* event)
         return;
     }
 
-    if (!m_impl->window.IsNull())
+    // Push the widget's NEW size, not its current one. Qt calls resizeEvent BEFORE
+    // updating width()/height() in some cases, so reading them here can push the OLD
+    // size into OCCT - which is why the viewport kept its initial dimensions and left
+    // an unpainted band.
+    const int w = event->size().width();
+    const int h = event->size().height();
+
+    if (!m_impl->window.IsNull() && w > 0 && h > 0)
     {
         m_impl->window->SetPosition(0, 0);
-        m_impl->window->SetSize(width(), height());
-        m_syncedWidth  = width();
-        m_syncedHeight = height();
+        m_impl->window->SetSize(w, h);
+        m_syncedWidth  = w;
+        m_syncedHeight = h;
     }
     if (!m_impl->view.IsNull())
     {
