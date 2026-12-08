@@ -101,20 +101,26 @@ void guardWheel(QWidget* w)
     w->setFocusPolicy(Qt::StrongFocus);   // still focusable by click / Tab
     w->installEventFilter(&guard);
 
-    // Ask for both step buttons explicitly.
+    // Give numeric fields the arrow buttons and a size the buttons fit in.
     //
-    // The platform style rendered a single clipped chevron, so a field could only be
-    // nudged upward. Fusion (set in main()) draws a proper pair; asking for the arrows
-    // here keeps that true even if the style is changed back.
+    // Two things had to be fixed together:
+    //   - the platform style drew a clipped single chevron, so both symbols are
+    //     requested explicitly and Fusion (set in main()) draws the pair;
+    //   - inside a QFormLayout a field is stretched to the row width, and the step
+    //     buttons sit at its RIGHT edge. In a narrow panel that edge can land past the
+    //     visible area, which looks exactly like a plain text field with no buttons.
     if (auto* spin = qobject_cast<QAbstractSpinBox*>(w))
     {
         spin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
-        spin->setAccelerated(true);   // holding an arrow repeats
+        spin->setAccelerated(true);          // holding an arrow repeats
         spin->setCorrectionMode(QAbstractSpinBox::CorrectToNearestValue);
     }
 
-    // Minimum height for every field, so a style cannot squash the buttons away.
-    w->setMinimumHeight(24);
+    // A fixed height keeps the two step buttons from being clipped, and a maximum
+    // width stops the form layout from stretching the field until its buttons sit on
+    // the panel's edge.
+    w->setFixedHeight(28);
+    w->setMaximumWidth(220);
 }
 
 QDoubleSpinBox* makeDoubleSpin(QWidget* parent, double min, double max,
@@ -218,6 +224,11 @@ void MainWindow::buildUi()
     {
         auto* box = new QGroupBox(QStringLiteral("刀具"), paramPanel);
         auto* form = new QFormLayout(box);
+        // Keep fields at their natural width. With the default stretching, a spin box
+        // is widened until its step buttons are pushed past the panel's right edge -
+        // which reads as a plain text field with no way to nudge the value.
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
 
         m_toolNumber   = makeSpin(box, 0, 999, 1, QString());
         m_toolDiameter = makeDoubleSpin(box, 0.1, 200.0, 0.5, 2, QStringLiteral(" mm"));
@@ -231,6 +242,11 @@ void MainWindow::buildUi()
     {
         auto* box = new QGroupBox(QStringLiteral("切削参数"), paramPanel);
         auto* form = new QFormLayout(box);
+        // Keep fields at their natural width. With the default stretching, a spin box
+        // is widened until its step buttons are pushed past the panel's right edge -
+        // which reads as a plain text field with no way to nudge the value.
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
 
         m_spindleSpeed = makeSpin(box, 0, 60000, 500, QStringLiteral(" rpm"));
         m_feedRate     = makeDoubleSpin(box, 1.0, 20000.0, 50.0, 1, QStringLiteral(" mm/min"));
@@ -270,6 +286,11 @@ void MainWindow::buildUi()
     {
         auto* box = new QGroupBox(QStringLiteral("分层"), paramPanel);
         auto* form = new QFormLayout(box);
+        // Keep fields at their natural width. With the default stretching, a spin box
+        // is widened until its step buttons are pushed past the panel's right edge -
+        // which reads as a plain text field with no way to nudge the value.
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
 
         m_stockTopZ = makeDoubleSpin(box, -500.0, 500.0, 1.0, 2, QStringLiteral(" mm"));
         m_finalZ    = makeDoubleSpin(box, -500.0, 500.0, 1.0, 2, QStringLiteral(" mm"));
@@ -288,6 +309,11 @@ void MainWindow::buildUi()
     {
         auto* box = new QGroupBox(QStringLiteral("加工策略"), paramPanel);
         auto* form = new QFormLayout(box);
+        // Keep fields at their natural width. With the default stretching, a spin box
+        // is widened until its step buttons are pushed past the panel's right edge -
+        // which reads as a plain text field with no way to nudge the value.
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
 
         m_strategy = new QComboBox(box);
          guardWheel(m_strategy);
@@ -342,6 +368,11 @@ void MainWindow::buildUi()
     {
         auto* box = new QGroupBox(QStringLiteral("参数预设"), paramPanel);
         auto* form = new QFormLayout(box);
+        // Keep fields at their natural width. With the default stretching, a spin box
+        // is widened until its step buttons are pushed past the panel's right edge -
+        // which reads as a plain text field with no way to nudge the value.
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
 
         m_presetBox = new QComboBox(box);
          guardWheel(m_presetBox);
@@ -386,6 +417,11 @@ void MainWindow::buildUi()
     {
         auto* box = new QGroupBox(QStringLiteral("输出"), paramPanel);
         auto* form = new QFormLayout(box);
+        // Keep fields at their natural width. With the default stretching, a spin box
+        // is widened until its step buttons are pushed past the panel's right edge -
+        // which reads as a plain text field with no way to nudge the value.
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
 
         m_programNo = makeSpin(box, 1, 9999, 1, QString());
         m_useG54    = new QCheckBox(QStringLiteral("使用 G54"), box);
