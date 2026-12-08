@@ -131,6 +131,12 @@ add_executable(program_test program_test.cpp ${CORE_SOURCES})
 cam_setup_target(program_test)
 
 # ---------------------------------------------------------------------------
+# 8. G-code validator: real hazards caught, fixed cycles not mis-flagged
+# ---------------------------------------------------------------------------
+add_executable(validator_test validator_test.cpp ${CORE_SOURCES})
+cam_setup_target(validator_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -147,3 +153,4 @@ add_test(NAME preset_test COMMAND preset_test)
 add_test(NAME safety_test COMMAND safety_test)
 add_test(NAME drill_test COMMAND drill_test)
 add_test(NAME program_test COMMAND program_test)
+add_test(NAME validator_test COMMAND validator_test)

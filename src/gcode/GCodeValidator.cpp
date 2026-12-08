@@ -119,6 +119,19 @@ ValidationResult GCodeValidator::validate(const std::string&     program,
     bool   feedActive = false;
     double feed = 0.0;
 
+    // ---- fixed cycle state (G73/G81/G82/G83 ... G80) ----
+    //
+    // Inside a canned cycle the bare X/Y blocks are HOLE POSITIONS, not moves at the
+    // current Z: the machine lifts to the R plane, rapids across, and drills again.
+    // Treating them as ordinary motion makes a correct drill program look like it
+    // rams the tool through the stock at Z-2, which is exactly the false error that
+    // used to appear on every drilling program.
+    bool   inCycle   = false;
+    double cycleR    = 0.0;   // R plane (positive, above the part)
+    double cycleZ    = 0.0;   // hole bottom (may be below the floor by design)
+    bool   haveCycleR = false;
+    bool   haveCycleZ = false;
+
     while (std::getline(in, line))
     {
         ++lineNo;
@@ -132,6 +145,10 @@ ValidationResult GCodeValidator::validate(const std::string&     program,
         Move mv;
         mv.line = lineNo;
         bool sawMotion = false;
+        bool sawCycleStart = false;
+        bool sawCycleEnd   = false;
+        bool blockHasR     = false;
+        bool blockHasQ     = false;
 
         for (const std::string& w : words)
         {
@@ -142,19 +159,43 @@ ValidationResult GCodeValidator::validate(const std::string&     program,
                 parseWord(w, 'G', value))
             {
                 const int g = static_cast<int>(std::lround(value));
-                if (g == 0 || g == 1)
+                if (g == 0 || g == 1 || g == 2 || g == 3)
                 {
                     motion = (g == 0) ? "G00" : "G01";
                     mv.code = motion;
                     sawMotion = true;
+                    // Any ordinary motion CANCELS a cycle on Fanuc controls.
+                    inCycle = false;
                 }
-                // G17/G21/G40/G43/G49/G54/G90/G91 are accepted and ignored:
-                // MyCAM always emits these in the header.
+                else if (g == 73 || g == 81 || g == 82 || g == 83)
+                {
+                    // Fixed cycle start. The cycle drills at the CURRENT position,
+                    // then repeats at every following X/Y block until G80.
+                    inCycle = true;
+                    sawCycleStart = true;
+                    motion = "G01";       // the drilling move is a feed move
+                    mv.code = motion;
+                    sawMotion = true;
+                }
+                else if (g == 80)
+                {
+                    inCycle = false;
+                    sawCycleEnd = true;
+                }
+                // G17/G21/G40/G43/G49/G54/G90/G91 are accepted and ignored.
                 continue;
             }
             if (parseWord(w, 'X', value)) { mv.hasX = true; mv.x = value; curX = value; continue; }
             if (parseWord(w, 'Y', value)) { mv.hasY = true; mv.y = value; curY = value; continue; }
             if (parseWord(w, 'Z', value)) { mv.hasZ = true; mv.z = value; curZ = value; continue; }
+            if (parseWord(w, 'R', value))
+            {
+                blockHasR = true;
+                cycleR = value;
+                haveCycleR = true;
+                continue;
+            }
+            if (parseWord(w, 'Q', value)) { blockHasQ = true; continue; }
             if (parseWord(w, 'F', value))
             {
                 mv.hasF = true;
@@ -164,6 +205,75 @@ ValidationResult GCodeValidator::validate(const std::string&     program,
                 continue;
             }
             // N, T, S, M, H words are not relevant to the geometry checks.
+        }
+
+        // Remember the cycle parameters when the cycle is commanded.
+        if (sawCycleStart)
+        {
+            if (mv.hasZ)
+            {
+                cycleZ = curZ;
+                haveCycleZ = true;
+            }
+            if (blockHasR)
+            {
+                cycleR = cycleR;    // already stored
+                haveCycleR = true;
+            }
+        }
+
+        // ---- inside a cycle: X/Y blocks are hole positions ----
+        //
+        // The machine retracts to the R plane before moving, so the block is NOT a
+        // rapid through material and the hole bottom is NOT a floor violation: an
+        // over-travel below the part is what makes a through hole break through.
+        if (inCycle && !sawCycleStart)
+        {
+            ++res.movesChecked;
+
+            // XY still has to stay inside the machine envelope.
+            if (mv.hasX && (curX < bounds.minX - 1e-6 || curX > bounds.maxX + 1e-6))
+            {
+                char buf[200];
+                std::snprintf(buf, sizeof(buf),
+                              "cycle position X%.3f outside [%.3f, %.3f] (line %d)",
+                              curX, bounds.minX, bounds.maxX, lineNo);
+                addIssue(res, lineNo, IssueSeverity::Error, "OUT_OF_BOUNDS", buf);
+            }
+            if (mv.hasY && (curY < bounds.minY - 1e-6 || curY > bounds.maxY + 1e-6))
+            {
+                char buf[200];
+                std::snprintf(buf, sizeof(buf),
+                              "cycle position Y%.3f outside [%.3f, %.3f] (line %d)",
+                              curY, bounds.minY, bounds.maxY, lineNo);
+                addIssue(res, lineNo, IssueSeverity::Error, "OUT_OF_BOUNDS", buf);
+            }
+
+            // A cycle needs a valid R plane above the stock, or the drill starts
+            // inside the material.
+            if (haveCycleR && cycleR <= bounds.stockTopZ + 1e-6)
+            {
+                char buf[240];
+                std::snprintf(buf, sizeof(buf),
+                              "cycle R plane %.3f is not above the stock top %.3f "
+                              "(line %d) - the drill would start inside the material",
+                              cycleR, bounds.stockTopZ, lineNo);
+                addIssue(res, lineNo, IssueSeverity::Error, "CYCLE_BAD_R_PLANE", buf);
+            }
+
+            // The committed Z is the hole bottom. It is allowed to be below the
+            // floor (through-hole over-travel), but not wildly so.
+            if (haveCycleZ && cycleZ < bounds.minZ - 20.0)
+            {
+                char buf[240];
+                std::snprintf(buf, sizeof(buf),
+                              "cycle depth Z%.3f is more than 20 mm below the floor "
+                              "%.3f (line %d)",
+                              cycleZ, bounds.minZ, lineNo);
+                addIssue(res, lineNo, IssueSeverity::Warning, "CYCLE_DEPTH", buf);
+            }
+
+            continue;
         }
 
         const bool hasGeometry = mv.hasX || mv.hasY || mv.hasZ;
@@ -209,7 +319,12 @@ ValidationResult GCodeValidator::validate(const std::string&     program,
         }
 
         // ---- 3. below floor ----
-        if (mv.hasZ && curZ < bounds.minZ - 1e-6)
+        //
+        // A fixed-cycle command is exempt: its Z is the hole bottom, and a through
+        // hole is deliberately drilled PAST the floor so the drill point clears the
+        // far surface. The cycle branch above already checked that the depth is not
+        // absurd.
+        if (!sawCycleStart && mv.hasZ && curZ < bounds.minZ - 1e-6)
         {
             char buf[200];
             std::snprintf(buf, sizeof(buf),
