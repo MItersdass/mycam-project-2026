@@ -732,6 +732,31 @@ void MainWindow::onBuildProgram()
         return;
     }
 
+    // The same safety gate the single-operation path uses: a clearance plane below
+    // the part must not reach a machine, and a multi-tool program is even less
+    // readable at a glance, so it gets the same treatment.
+    {
+        ParamCheckInput gateInput;
+        gateInput.tool     = currentTool();
+        gateInput.params   = currentParams();
+        gateInput.material = currentMaterial();
+
+        const ParamCheckResult gate = checkParameters(gateInput);
+        if (!gate.ok)
+        {
+            QString list;
+            for (const ParamIssue& iss : gate.issues)
+            {
+                if (iss.severity == ParamSeverity::Critical)
+                    list += QStringLiteral("• %1\n").arg(utf8ToQString(iss.message));
+            }
+            QMessageBox::warning(this, QStringLiteral("参数错误"),
+                                 QStringLiteral("参数存在致命错误，无法生成安全程序：\n\n%1")
+                                     .arg(list));
+            return;
+        }
+    }
+
     const Tool mill  = currentTool();
     const Tool drill = [this]()
     {
@@ -992,6 +1017,51 @@ void MainWindow::regenerate(bool reportErrors)
     // hole still has material under it, so the cutter must go around.
     const bool avoidHoles = m_pocketAvoidHoles && m_pocketAvoidHoles->isChecked();
 
+    // ---- parameter safety gate ----
+    //
+    // Runs BEFORE the toolpath is built, because some mistakes make every move
+    // unsafe and there is nothing useful to show: a clearance plane below the part
+    // means G43 drops the tool into the workpiece on the first block, and a
+    // depth of cut larger than the tool snaps it on the first plunge. Generating
+    // anyway - just to colour the summary red - puts a program in the editor that
+    // LOOKS runnable.
+    {
+        ParamCheckInput gateInput;
+        gateInput.tool     = tool;
+        gateInput.params   = params;
+        gateInput.material = currentMaterial();
+        m_lastParamCheck = checkParameters(gateInput);
+
+        if (!m_lastParamCheck.ok)
+        {
+            m_preview->setToolpath({});
+            m_gcode->clear();
+
+            QString list;
+            for (const ParamIssue& iss : m_lastParamCheck.issues)
+            {
+                if (iss.severity != ParamSeverity::Critical)
+                    continue;
+                list += QStringLiteral("<li>%1</li>").arg(utf8ToQString(iss.message));
+            }
+
+            m_summary->setText(
+                QStringLiteral("<span style='color:#c0392b;'>"
+                               "✖ 参数存在致命错误，未生成程序：</span>"
+                               "<ul style='margin-left:14px;'>%1</ul>")
+                    .arg(list));
+
+            const QString msg = QStringLiteral("参数存在致命错误，无法生成安全程序：\n\n%1")
+                                    .arg(list.replace(QStringLiteral("<li>"), QStringLiteral("• "))
+                                             .replace(QStringLiteral("</li>"), QStringLiteral("\n")));
+
+            statusBar()->showMessage(QStringLiteral("参数错误，未生成程序"));
+            if (reportErrors)
+                QMessageBox::warning(this, QStringLiteral("参数错误"), msg);
+            return;
+        }
+    }
+
     ContourToolpath toolpathGen;
     const MultiToolpathResult result =
         !pocketMode ? toolpathGen.generateOuterAndHoles(m_contour, m_holes, tool, params)
@@ -1035,12 +1105,7 @@ void MainWindow::regenerate(bool reportErrors)
         m_preview->setLeftoverRegions(regions);
     }
 
-    ParamCheckInput pcInput;
-    pcInput.tool     = tool;
-    pcInput.params   = params;
-    pcInput.material = currentMaterial();
-    const ParamCheckResult paramCheck = checkParameters(pcInput);
-    m_lastParamCheck = paramCheck;
+    // ParamCheck already ran above; the result is in m_lastParamCheck.
 
 #ifdef MYCAM_HAS_OCCT
     // Mirror the same path in the 3D view.
@@ -1391,6 +1456,23 @@ void MainWindow::onLoadStep()
     m_suppressAutoUpdate = true;
     m_stockTopZ->setValue(imported.maxZ);
     m_finalZ->setValue(imported.minZ);
+
+    // Lift the clearance plane above the imported part.
+    //
+    // The default 5 mm is a fine clearance for a part sitting at Z=0, but an
+    // imported model usually sits wherever its CAD origin puts it - this one spans
+    // 0..16 mm, which put the clearance plane 11 mm INSIDE the workpiece. A stale
+    // default silently becomes a crash as soon as a model is loaded.
+    if (m_safeZ->value() <= imported.maxZ)
+    {
+        m_safeZ->setValue(imported.maxZ + 10.0);
+        statusBar()->showMessage(
+            QStringLiteral("安全高度已自动设为 Z%1（毛坯顶面 %2 + 10 mm）")
+                .arg(m_safeZ->value(), 0, 'f', 1)
+                .arg(imported.maxZ, 0, 'f', 1),
+            8000);
+    }
+
     m_suppressAutoUpdate = false;
 
     regenerate(false);

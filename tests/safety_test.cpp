@@ -278,12 +278,19 @@ int main()
         badZ.params.finalZ = 10.0;
         check(!checkParameters(badZ).ok, "bottom above top is critical");
 
-        // Clearance below the stock top is a warning, not fatal.
+        // Clearance below the stock top is FATAL, not a warning.
+        //
+        // G43 H<n> Z<safeZ> moves the tool to that height the moment the length
+        // offset applies, so a clearance plane below the part drives the tool into
+        // the workpiece before the first cutting move. The toolpath clamps its own
+        // retract height, which hides the problem inside the path but leaves the
+        // program's G43 and retract blocks at the unsafe height - so the mistake
+        // must be refused, not warned about.
         ParamCheckInput lowSafe = in;
         lowSafe.params.safeZ = -5.0;
         const ParamCheckResult lowRes = checkParameters(lowSafe);
-        check(lowRes.ok, "clearance below the stock is not fatal");
-        check(lowRes.warningCount > 0, "but it is warned about");
+        check(!lowRes.ok, "clearance below the stock is critical");
+        check(lowRes.criticalCount > 0, "and blocks program generation");
     }
 
     // =====================================================================

@@ -165,14 +165,23 @@ ParamCheckResult checkParameters(const ParamCheckInput& input)
         res.ok = false;
     }
 
-    // The clearance plane must be ABOVE the stock, or the first rapid drives
-    // through material. This mirrors the automatic clamp in the toolpath code: the
-    // clamp makes the program safe but hides the mistake, so it is worth saying.
-    if (p.safeZ < p.stockTopZ)
+    // The clearance plane must be ABOVE the stock, or the first rapid drives straight
+    // through material.
+    //
+    // This is CRITICAL, not a warning. G43 H<n> Z<safeZ> moves the tool to that Z as
+    // soon as the offset applies, and every G00 retract later goes there too; a
+    // clearance plane below the part therefore drives the tool into the workpiece
+    // before the first cutting move. The toolpath code clamps its internal retract
+    // height to max(safeZ, stockTopZ), which prevents the crash but leaves the
+    // program's own G43 and retract lines at the unsafe height, so the mistake has
+    // to be refused rather than papered over.
+    if (p.safeZ <= p.stockTopZ)
     {
-        addIssue(res, ParamSeverity::Warning, "SAFE_Z",
-                 fmtN("安全高度 %.2f mm 低于毛坯顶面 %.2f mm", p.safeZ, p.stockTopZ),
-                 fmt("建议设为 %.1f mm 或更高", p.stockTopZ + 5.0));
+        addIssue(res, ParamSeverity::Critical, "SAFE_Z",
+                 fmtN("安全高度 %.2f mm 不高于毛坯顶面 %.2f mm，换刀后刀具会撞上工件",
+                      p.safeZ, p.stockTopZ),
+                 fmt("必须设为 %.1f mm 以上", p.stockTopZ + 5.0));
+        res.ok = false;
     }
 
     // ---- depth of cut ----
