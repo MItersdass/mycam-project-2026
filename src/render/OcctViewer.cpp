@@ -117,6 +117,12 @@ void OcctViewer::ensureInitialized()
     m_impl->window = new Aspect_NeutralWindow();
     m_impl->window->SetNativeHandle(
         reinterpret_cast<Aspect_Drawable>(winId()));
+
+    // Size AND position. Aspect_NeutralWindow keeps its own rectangle, and with only
+    // a size set it reports a position of (0,0,0,0) - a zero-extent rectangle - so
+    // the GL viewport ends up offset from the widget's origin. That is what leaves an
+    // unpainted black band along one edge of the 3D view.
+    m_impl->window->SetPosition(0, 0);
     m_impl->window->SetSize(width(), height());
 
     if (!m_impl->window->IsMapped())
@@ -156,6 +162,7 @@ void OcctViewer::redraw()
 
         if (w > 0 && h > 0 && (w != m_syncedWidth || h != m_syncedHeight))
         {
+            m_impl->window->SetPosition(0, 0);
             m_impl->window->SetSize(w, h);
             m_impl->view->MustBeResized();
             m_syncedWidth  = w;
@@ -208,6 +215,7 @@ void OcctViewer::resizeEvent(QResizeEvent* event)
 
     if (!m_impl->window.IsNull())
     {
+        m_impl->window->SetPosition(0, 0);
         m_impl->window->SetSize(width(), height());
         m_syncedWidth  = width();
         m_syncedHeight = height();
