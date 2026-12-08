@@ -465,34 +465,41 @@ void MainWindow::buildUi()
     m_preview = new ContourPreview(this);
     m_preview->setMinimumWidth(260);
 
-    // The 2D tab is the preview plus a playback strip underneath: watching the tool
-    // move is how an ordering mistake becomes visible, since a static picture of the
-    // whole path looks equally correct whether it cuts in or out of order.
-    auto* previewTab = new QWidget(this);
+    // The 2D preview goes directly in its tab; the playback strip is added BELOW the
+    // tab widget so it controls BOTH views.
+    //
+    // Putting the strip inside the 2D tab made it disappear as soon as the user
+    // switched to the 3D tab, which is exactly when playback is most useful - the
+    // 3D view is the one that shows whether a move actually clears the part.
+    auto* previewTab = m_preview;
+
+    // Ticker for the simulation. It only runs while playing, so an idle window does
+    // not repaint thirty times a second.
+    m_playTimer = new QTimer(this);
+    m_playTimer->setInterval(33);   // ~30 fps
+    connect(m_playTimer, &QTimer::timeout, this, [this]() { onPlaybackTick(); });
+
+    // ---- shared playback strip ----
+    auto* playStrip = new QWidget(this);
     {
-        auto* v = new QVBoxLayout(previewTab);
-        v->setContentsMargins(0, 0, 0, 0);
-        v->setSpacing(2);
-        v->addWidget(m_preview, 1);
+        auto* bar = new QHBoxLayout(playStrip);
+        bar->setContentsMargins(4, 2, 4, 4);
 
-        auto* bar = new QHBoxLayout();
-        bar->setContentsMargins(4, 0, 4, 4);
-
-        m_playBtn = new QToolButton(previewTab);
+        m_playBtn = new QToolButton(playStrip);
         m_playBtn->setText(QStringLiteral("▶ 播放"));
-        m_playBtn->setToolTip(QStringLiteral("播放 / 暂停刀路仿真"));
-        m_playBtn->setMinimumWidth(72);
+        m_playBtn->setToolTip(QStringLiteral("播放 / 暂停刀路仿真（2D 和 3D 同步）"));
+        m_playBtn->setMinimumWidth(76);
 
-        m_playResetBtn = new QToolButton(previewTab);
+        m_playResetBtn = new QToolButton(playStrip);
         m_playResetBtn->setText(QStringLiteral("⟲"));
         m_playResetBtn->setToolTip(QStringLiteral("回到起点"));
 
-        m_playSlider = new QSlider(Qt::Horizontal, previewTab);
+        m_playSlider = new QSlider(Qt::Horizontal, playStrip);
         m_playSlider->setRange(0, 1000);
         m_playSlider->setValue(0);
         m_playSlider->setToolTip(QStringLiteral("拖动查看任意位置的刀具位置"));
 
-        m_playSpeed = new QComboBox(previewTab);
+        m_playSpeed = new QComboBox(playStrip);
         m_playSpeed->addItem(QStringLiteral("0.5×"), 0.5);
         m_playSpeed->addItem(QStringLiteral("1×"), 1.0);
         m_playSpeed->addItem(QStringLiteral("5×"), 5.0);
@@ -500,8 +507,8 @@ void MainWindow::buildUi()
         m_playSpeed->setCurrentIndex(1);
         m_playSpeed->setToolTip(QStringLiteral("仿真速度"));
 
-        m_playInfo = new QLabel(QStringLiteral("—"), previewTab);
-        m_playInfo->setMinimumWidth(110);
+        m_playInfo = new QLabel(QStringLiteral("—"), playStrip);
+        m_playInfo->setMinimumWidth(120);
         m_playInfo->setStyleSheet(
             QStringLiteral("color:#555c66; font-family:Consolas,monospace; font-size:11px;"));
 
@@ -510,15 +517,7 @@ void MainWindow::buildUi()
         bar->addWidget(m_playSlider, 1);
         bar->addWidget(m_playSpeed);
         bar->addWidget(m_playInfo);
-
-        v->addLayout(bar);
     }
-
-    // Ticker for the simulation. It only runs while playing, so an idle window does
-    // not repaint sixty times a second.
-    m_playTimer = new QTimer(this);
-    m_playTimer->setInterval(33);   // ~30 fps
-    connect(m_playTimer, &QTimer::timeout, this, [this]() { onPlaybackTick(); });
 
     connect(m_playBtn, &QToolButton::clicked, this, [this]()
     {
@@ -574,6 +573,18 @@ void MainWindow::buildUi()
 
     m_viewTabs->setMinimumWidth(260);
 
+    // The tab widget and the playback strip live in one column, so the strip stays
+    // visible whichever view is showing.
+    auto* viewColumn = new QWidget(this);
+    {
+        auto* v = new QVBoxLayout(viewColumn);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(0);
+        v->addWidget(m_viewTabs, 1);
+        v->addWidget(playStrip);
+    }
+    viewColumn->setMinimumWidth(260);
+
     // ---- right: G-code ----
     m_gcode = new QPlainTextEdit(this);
     m_gcode->setReadOnly(true);
@@ -594,7 +605,7 @@ void MainWindow::buildUi()
     // out when the window is narrow.
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->addWidget(paramScroll);
-    splitter->addWidget(m_viewTabs);
+    splitter->addWidget(viewColumn);
     splitter->addWidget(m_gcode);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
@@ -859,7 +870,7 @@ void MainWindow::applyPlaybackFrame()
     {
         m_preview->clearSimulationOverlay();
 #ifdef MYCAM_HAS_OCCT
-        if (m_viewer3d && m_viewer3d->isReady())
+        if (m_viewer3d)
         {
             m_viewer3d->clearTraversedPath();
             m_viewer3d->hideTool();
@@ -879,42 +890,33 @@ void MainWindow::applyPlaybackFrame()
     m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
 
 #ifdef MYCAM_HAS_OCCT
-    // Drive the 3D view from the same frame. This is the view that makes a
-    // traverse look like what it is: the cutter visibly lifts above the part before
-    // moving across, which a top-down projection cannot show.
+    // Drive the 3D view from the same frame.
+    //
+    // setToolPosition()/setTraversedPath() call ensureInitialized() themselves, so
+    // there is deliberately NO isReady() guard here: guarding on it meant that until
+    // the 3D tab had been shown once, every frame was silently dropped, and a
+    // simulation started from the 2D tab never appeared in 3D at all. If the widget
+    // has no size yet those calls are no-ops; the tab-switch handler re-applies the
+    // frame once it does.
     if (m_viewer3d)
     {
-        if (!m_viewer3d->isReady())
+        std::vector<OcctViewer::PathSegment> segs;
+        segs.reserve(traversed.size());
+
+        for (std::size_t i = 1; i < traversed.size(); ++i)
         {
-            // The OCCT window is created lazily, on the first show with a non-zero
-            // size. Driving a view that has not been shown yet would silently do
-            // nothing, so the frame is held until the tab is opened - the tab
-            // switch handler re-applies it.
-            qDebug("MyCAM: 3D view not ready yet, frame deferred");
+            const PathPoint& a = traversed[i - 1];
+            const PathPoint& b = traversed[i];
+
+            OcctViewer::PathSegment s;
+            s.x1 = a.pos.x; s.y1 = a.pos.y; s.z1 = a.pos.z;
+            s.x2 = b.pos.x; s.y2 = b.pos.y; s.z2 = b.pos.z;
+            s.rapid = (b.motion == Motion::Rapid);
+            segs.push_back(s);
         }
-        else
-        {
-            std::vector<OcctViewer::PathSegment> segs;
-            segs.reserve(traversed.size());
 
-            for (std::size_t i = 1; i < traversed.size(); ++i)
-            {
-                const PathPoint& a = traversed[i - 1];
-                const PathPoint& b = traversed[i];
-
-                OcctViewer::PathSegment s;
-                s.x1 = a.pos.x; s.y1 = a.pos.y; s.z1 = a.pos.z;
-                s.x2 = b.pos.x; s.y2 = b.pos.y; s.z2 = b.pos.z;
-                s.rapid = (b.motion == Motion::Rapid);
-                segs.push_back(s);
-            }
-
-            m_viewer3d->setTraversedPath(segs);
-
-            // Tool body height: six radii looks like a real cutter without
-            // dwarfing the part.
-            m_viewer3d->setToolPosition(tp.x, tp.y, tp.z, radius, radius * 6.0);
-        }
+        m_viewer3d->setTraversedPath(segs);
+        m_viewer3d->setToolPosition(tp.x, tp.y, tp.z, radius, radius * 6.0);
     }
 #endif
 }

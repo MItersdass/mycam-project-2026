@@ -1,6 +1,8 @@
 #include "render/OcctViewer.h"
 
+#include <QFile>
 #include <QMouseEvent>
+#include <QTextStream>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QResizeEvent>
