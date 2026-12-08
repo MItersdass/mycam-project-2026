@@ -76,8 +76,8 @@ struct OcctViewer::Impl
     Handle(AIS_Shape) traversedPath;
 
     // interaction state
-    double lastX   = 0.0;
-    double lastY   = 0.0;
+    int    lastX   = 0;
+    int    lastY   = 0;
     bool   rotating = false;
     bool   panning  = false;
 };
@@ -135,12 +135,17 @@ void OcctViewer::ensureInitialized()
     m_impl->window->SetNativeHandle(
         reinterpret_cast<Aspect_Drawable>(winId()));
 
-    // Size AND position. Aspect_NeutralWindow keeps its own rectangle, and with only
-    // a size set it reports a position of (0,0,0,0) - a zero-extent rectangle - so
-    // the GL viewport ends up offset from the widget's origin. That is what leaves an
-    // unpainted black band along one edge of the 3D view.
+    // Size AND position, in DEVICE pixels.
+    //
+    // OCCT's Aspect_Window is expressed in physical pixels and it drives glViewport
+    // directly. Qt reports logical pixels here, so on a display with scaling above
+    // 100 % the OCCT window ends up smaller than the widget by exactly the scale
+    // factor - the viewport covers only the top-left corner and the rest stays
+    // unpainted, which reads as a black band on the right and bottom.
+    const double dpr = devicePixelRatioF();
     m_impl->window->SetPosition(0, 0);
-    m_impl->window->SetSize(width(), height());
+    m_impl->window->SetSize(static_cast<int>(width() * dpr),
+                            static_cast<int>(height() * dpr));
 
     if (!m_impl->window->IsMapped())
         m_impl->window->Map();
@@ -174,8 +179,9 @@ void OcctViewer::redraw()
     // leaving an unpainted black band along the right and bottom edges.
     if (!m_impl->window.IsNull())
     {
-        const int w = width();
-        const int h = height();
+        const double dpr = devicePixelRatioF();
+        const int w = static_cast<int>(width() * dpr);
+        const int h = static_cast<int>(height() * dpr);
 
         if (w > 0 && h > 0 && (w != m_syncedWidth || h != m_syncedHeight))
         {
@@ -217,6 +223,41 @@ void OcctViewer::paintEvent(QPaintEvent* event)
         return;
     }
 
+    // Report the sizes ONCE, on the first real paint. The three numbers must agree:
+    // OCCT's window rectangle has to equal the widget size times the device pixel
+    // ratio, or the viewport covers less than the widget and the remainder stays
+    // unpainted (the black band).
+    {
+        static bool reported = false;
+        if (!reported && !m_impl->window.IsNull())
+        {
+            reported = true;
+
+            int wx1 = 0, wy1 = 0, wx2 = 0, wy2 = 0;
+            m_impl->window->Position(wx1, wy1, wx2, wy2);
+
+            const double dpr = devicePixelRatioF();
+
+            QFile f(QStringLiteral("C:/Users/ASUS/Desktop/mycam_3d.log"));
+            if (f.open(QIODevice::WriteOnly | QIODevice::Text))
+            {
+                QTextStream ts(&f);
+                ts << "widget (logical): " << width() << "x" << height() << "\n";
+                ts << "dpr: " << dpr << "\n";
+                ts << "expected (device): " << (width() * dpr) << "x"
+                   << (height() * dpr) << "\n";
+                ts << "window rect: (" << wx1 << "," << wy1 << ")-(" << wx2 << ","
+                   << wy2 << ") => " << (wx2 - wx1) << "x" << (wy2 - wy1) << "\n";
+                ts << "MATCH: "
+                   << (std::abs((wx2 - wx1) - static_cast<int>(width() * dpr)) <= 1 &&
+                       std::abs((wy2 - wy1) - static_cast<int>(height() * dpr)) <= 1
+                           ? "yes"
+                           : "NO")
+                   << "\n";
+            }
+        }
+    }
+
     redraw();
 }
 
@@ -230,12 +271,11 @@ void OcctViewer::resizeEvent(QResizeEvent* event)
         return;
     }
 
-    // Push the widget's NEW size, not its current one. Qt calls resizeEvent BEFORE
-    // updating width()/height() in some cases, so reading them here can push the OLD
-    // size into OCCT - which is why the viewport kept its initial dimensions and left
-    // an unpainted band.
-    const int w = event->size().width();
-    const int h = event->size().height();
+    // Push the widget's NEW size in DEVICE pixels - see ensureInitialized() for why
+    // the device pixel ratio matters here.
+    const double dpr = devicePixelRatioF();
+    const int w = static_cast<int>(event->size().width() * dpr);
+    const int h = static_cast<int>(event->size().height() * dpr);
 
     if (!m_impl->window.IsNull() && w > 0 && h > 0)
     {
@@ -594,13 +634,35 @@ void OcctViewer::mousePressEvent(QMouseEvent* event)
         return;
     }
 
-    m_impl->lastX = event->position().x();
-    m_impl->lastY = event->position().y();
+    m_impl->lastX = static_cast<int>(event->position().x());
+    m_impl->lastY = static_cast<int>(event->position().y());
 
     if (event->button() == Qt::LeftButton)
+    {
         m_impl->rotating = true;
-    else if (event->button() == Qt::MiddleButton)
+
+        // Pin the pivot at the point the user grabbed.
+        //
+        // V3d_View::Rotation(x, y) takes ABSOLUTE screen coordinates and rotates about
+        // the view's look-at point, so the angular step grows with the distance from
+        // the centre: a drag near the edge spins the model far faster than one near
+        // the middle, and it easily leaves the viewport. StartRotation records where
+        // the drag began so the following Rotation() calls are interpreted relative to
+        // it.
+        //
+        // The threshold tells OCCT to rotate about the screen X/Y axes inside the
+        // central disk and about the Z axis outside it - the turntable behaviour users
+        // expect from a CAD viewer.
+        m_impl->view->StartRotation(m_impl->lastX,
+                                    m_impl->lastY,
+                                    0.4);
+    }
+    else if (event->button() == Qt::MiddleButton ||
+             event->button() == Qt::RightButton)
+    {
+        // Right drag pans too: many laptops have no middle button at all.
         m_impl->panning = true;
+    }
 }
 
 void OcctViewer::mouseMoveEvent(QMouseEvent* event)
@@ -608,8 +670,8 @@ void OcctViewer::mouseMoveEvent(QMouseEvent* event)
     if (!m_impl->initialized)
         return;
 
-    const double x = event->position().x();
-    const double y = event->position().y();
+    const int x = static_cast<int>(event->position().x());
+    const int y = static_cast<int>(event->position().y());
 
     if (m_impl->rotating)
     {
@@ -638,8 +700,26 @@ void OcctViewer::wheelEvent(QWheelEvent* event)
         return;
 
     const int delta = event->angleDelta().y();
-    const double factor = (delta > 0) ? 1.15 : 1.0 / 1.15;
-    m_impl->view->SetZoom(factor, Standard_True);
+    if (delta == 0)
+    {
+        event->ignore();
+        return;
+    }
+
+    // Zoom about the cursor: the point under the mouse stays put, which makes
+    // approaching a detail predictable. ZoomAtPoint works from a start pixel, so it
+    // is handed the same point twice with a fractional nudge that encodes the wheel
+    // direction.
+    const int cx = static_cast<int>(event->position().x());
+    const int cy = static_cast<int>(event->position().y());
+
+    m_impl->view->StartZoomAtPoint(cx, cy);
+
+    // The distance between the two points drives the zoom; a few pixels per notch is
+    // a comfortable rate.
+    const int step = (delta > 0) ? 40 : -40;
+    m_impl->view->ZoomAtPoint(cx, cy, cx, cy + step);
+
     redraw();
     event->accept();
 }
