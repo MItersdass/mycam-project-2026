@@ -181,9 +181,21 @@ CornerCleanResult generateCornerClean(const LeftoverReport&    leftover,
 
     double longest = 0.0;
 
+    // One plunge and one retract per LEVEL, not per region.
+    //
+    // Each region used to be reached from the clearance plane: rapid down, plunge, trace,
+    // retract. On the 79x47 test part that is 51 regions at 8 levels - over 400 descents
+    // and 400 ascents for a pass whose whole job is a handful of light cuts in the corners.
+    // The resulting program ran to about 10000 lines, most of it vertical travel.
+    //
+    // Staying at depth between regions is correct here because the material between them
+    // is already cleared: every region was found by measuring the roughing pass, so the
+    // cutter only crosses ground the big tool has been over. The traverse is marked as a
+    // cutting move for the same reason - it removes nothing, but it must not be emitted as
+    // G00, which would lift the tool at every block.
     for (double z : levels)
     {
-        bool first = true;
+        bool atDepth = false;
 
         for (const Contour& loop : ordered)
         {
@@ -192,18 +204,32 @@ CornerCleanResult generateCornerClean(const LeftoverReport&    leftover,
 
             const Point2 start = loop.front();
 
-            add(start.x, start.y, rapidZ, Motion::Rapid);
-            add(start.x, start.y, z, Motion::Plunge);
+            if (!atDepth)
+            {
+                // First region of this level: come down from the clearance plane.
+                add(start.x, start.y, rapidZ, Motion::Rapid);
+                add(start.x, start.y, z, Motion::Plunge);
+                atDepth = true;
+            }
+            else
+            {
+                // Between regions at the same depth.
+                add(start.x, start.y, z, Motion::Cut);
+            }
 
             for (std::size_t i = 1; i < loop.size(); ++i)
                 add(loop[i].x, loop[i].y, z, Motion::Cut);
 
-            add(start.x, start.y, z, Motion::Cut);   // close
-            add(start.x, start.y, rapidZ, Motion::Rapid);
+            add(start.x, start.y, z, Motion::Cut);   // close the loop
 
             longest = std::max(longest, polygonLength(loop));
-            if (first)
-                first = false;
+        }
+
+        // Retract once, after every region at this level is done.
+        if (atDepth && !ordered.empty())
+        {
+            const Point2 last = ordered.back().front();
+            add(last.x, last.y, rapidZ, Motion::Rapid);
         }
     }
 
