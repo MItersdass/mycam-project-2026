@@ -254,27 +254,24 @@ int main()
         if (!none.empty())
             checkNear(areaOf(none.front()), 6000.0, 1e-3, "returned area = 6000");
 
-        // An island in the middle splits the rectangle. The result is the rectangle
-        // boundary plus the island boundary: two loops whose bounding boxes are
-        // the rectangle and the hole.
+        // An island in the middle splits the rectangle. Only the OUTER boundary comes
+        // back: the island's own boundary is empty space, not a place to cut.
+        //
+        // Returning it as a second loop made the cutter trace the inside of every hole -
+        // on a pocket with four holes that produced four extra circles through air, and
+        // the leftover report then called the whole pocket uncut.
         const std::vector<Contour> cut = ContourToolpath::subtractIslands(rect, {hole});
-        checkWithClipper2(cut.size() == 2, "island produces exactly two loops (outer + hole)");
+        checkWithClipper2(cut.size() == 1, "an island leaves only the outer boundary");
 
-        if (cut.size() == 2)
+        if (cut.size() == 1)
         {
             double minX, minY, maxX, maxY;
             bounds(cut[0], &minX, &minY, &maxX, &maxY);
-            checkNear(maxX - minX, 100.0, 1e-3, "outer loop spans the rectangle width");
-            checkNear(maxY - minY, 60.0, 1e-3, "outer loop spans the rectangle height");
-
-            bounds(cut[1], &minX, &minY, &maxX, &maxY);
-            checkNearWithClipper2(maxX - minX, 20.0, 0.2, "second loop spans the hole diameter");
-            checkNearWithClipper2(maxY - minY, 20.0, 0.2, "second loop is the hole");
-
-            checkNearWithClipper2(areaOf(cut[1]), areaOf(hole), 1.0, "hole loop area matches the hole");
+            checkNear(maxX - minX, 100.0, 1e-3, "the loop spans the rectangle width");
+            checkNear(maxY - minY, 60.0, 1e-3, "the loop spans the rectangle height");
         }
 
-        // Both loops must be closed and free of self-intersections.
+        // The returned contours must be closed and free of self-intersections.
         for (const Contour& piece : cut)
             check(ContourToolpath::offsetIsSimple(piece), "each subtracted loop is simple");
 
