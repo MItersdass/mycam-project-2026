@@ -822,6 +822,29 @@ void MainWindow::buildUi()
         m_findBar->setVisible(false);
         gv->addWidget(m_findBar);
 
+        // Always-visible toggle, so the feature does not depend on a shortcut at all.
+        auto* topRow = new QWidget(gcodeBox);
+        {
+            auto* th = new QHBoxLayout(topRow);
+            th->setContentsMargins(4, 2, 4, 2);
+            th->setSpacing(4);
+
+            auto* findToggle = new QToolButton(topRow);
+            findToggle->setText(QStringLiteral("查找 (Ctrl+F)"));
+            findToggle->setToolTip(QStringLiteral("在 G 代码中查找"));
+
+            th->addStretch(1);
+            th->addWidget(findToggle);
+
+            connect(findToggle, &QToolButton::clicked, this, [this]()
+            {
+                m_findBar->setVisible(true);
+                m_findEdit->setFocus();
+                m_findEdit->selectAll();
+            });
+        }
+        gv->addWidget(topRow);
+
         m_gcode = new QPlainTextEdit(gcodeBox);
         gv->addWidget(m_gcode, 1);
 
@@ -845,8 +868,14 @@ void MainWindow::buildUi()
     m_gcode->setMinimumWidth(260);
     m_gcode->setPlaceholderText(QStringLiteral("点击「生成刀路 && G 代码」后在这里显示"));
 
-    // Ctrl+F opens the find bar, Escape closes it.
-    auto* findShortcut = new QShortcut(QKeySequence::Find, m_gcode);
+    // Ctrl+F opens the find bar.
+    //
+    // Bound to the WINDOW, not to the code pane. A QShortcut parented to a widget only
+    // fires while that widget has focus, and after pressing "生成完整程序" the focus is on
+    // the button - so Ctrl+F did nothing unless the user first clicked inside the code.
+    // WindowShortcut context makes it work from anywhere in the main window.
+    auto* findShortcut = new QShortcut(QKeySequence::Find, this);
+    findShortcut->setContext(Qt::WindowShortcut);
     connect(findShortcut, &QShortcut::activated, this, [this]()
     {
         m_findBar->setVisible(true);
