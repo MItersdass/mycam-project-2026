@@ -100,6 +100,23 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
     g += "%\n";
     g += "O" + std::to_string(options.programNo) + " (MYCAM)\n";
 
+    // List the operations in the header.
+    //
+    // Without this the only way to know what a file contains is to scroll to the end,
+    // and "did the cleaning pass make it in?" became a question the user had to answer by
+    // searching. The header answers it at a glance, and matches how a hand-written
+    // program is normally laid out.
+    {
+        g += "(OPERATIONS: ";
+        for (std::size_t k = 0; k < operations.size(); ++k)
+        {
+            if (k > 0)
+                g += " -> ";
+            g += operations[k].label();
+        }
+        g += ")\n";
+    }
+
     int currentTool = -1;   // -1 = nothing in the spindle yet
 
     // Path of the most recent pocket operation, kept so a following CornerClean pass
