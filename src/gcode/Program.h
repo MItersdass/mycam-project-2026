@@ -106,6 +106,15 @@ struct ProgramResult
 
     // The combined path for the preview, in program order.
     AnnotatedToolpath preview;
+
+    // Line number in `code` of the block that performs each preview move, so the G-code
+    // pane can follow the simulation. Same length as `preview`; a negative value means the
+    // point has no matching block (a rapid the writer folded into a previous line).
+    //
+    // Recorded while the program is assembled rather than reconstructed afterwards: the
+    // writer formats coordinates with its own rounding, and matching them back by value
+    // would silently drift on a near-equal coordinate.
+    std::vector<int> previewLine;
 };
 
 // Builds the complete program.

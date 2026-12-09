@@ -188,6 +188,9 @@ cam_setup_target(pocket_debug)
 add_executable(leftover_debug leftover_debug.cpp ${CORE_SOURCES})
 cam_setup_target(leftover_debug)
 
+add_executable(levels_debug levels_debug.cpp ${CORE_SOURCES})
+cam_setup_target(levels_debug)
+
 # ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------

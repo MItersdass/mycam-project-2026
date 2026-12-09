@@ -297,6 +297,67 @@ int main()
         }
     }
 
+    // =====================================================================
+    // 8. every preview point maps to a real line
+    // =====================================================================
+    //
+    // The G-code pane follows the simulation using this map. A wrong or missing entry
+    // makes the pane jump to an unrelated block - or stop following altogether.
+    std::printf("\n[8] preview points map to program lines\n");
+    {
+        std::printf("    preview points: %zu, map entries: %zu\n",
+                    r.preview.size(), r.previewLine.size());
+
+        check(r.previewLine.size() == r.preview.size(),
+              "the map has one entry per preview point");
+
+        // Count how many lines the program actually has, then verify every mapped line is
+        // inside that range.
+        int lines = 0;
+        for (char c : r.code)
+            if (c == '\n')
+                ++lines;
+
+        int negative = 0;
+        int outOfRange = 0;
+        int firstBad = -1;
+
+        for (std::size_t i = 0; i < r.previewLine.size(); ++i)
+        {
+            const int ln = r.previewLine[i];
+            if (ln < 0)
+            {
+                ++negative;
+                if (firstBad < 0)
+                    firstBad = static_cast<int>(i);
+            }
+            else if (ln >= lines)
+            {
+                ++outOfRange;
+                if (firstBad < 0)
+                    firstBad = static_cast<int>(i);
+            }
+        }
+
+        std::printf("    negatives: %d, out of range: %d (program has %d lines)\n",
+                    negative, outOfRange, lines);
+
+        check(negative == 0, "no preview point lacks a line");
+        check(outOfRange == 0, "no mapped line is beyond the program");
+
+        // The mapping must be monotonic: a later point cannot belong to an earlier line.
+        int inversions = 0;
+        for (std::size_t i = 1; i < r.previewLine.size(); ++i)
+        {
+            if (r.previewLine[i] >= 0 && r.previewLine[i - 1] >= 0 &&
+                r.previewLine[i] < r.previewLine[i - 1])
+                ++inversions;
+        }
+
+        std::printf("    ordering inversions: %d\n", inversions);
+        check(inversions == 0, "line numbers advance with the path");
+    }
+
     std::printf("\nresult: %s (%d failures)\n",
                 g_failures == 0 ? "ALL PASSED" : "FAILURES", g_failures);
 

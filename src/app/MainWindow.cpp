@@ -1762,6 +1762,53 @@ void MainWindow::storeOperationEditor(int row)
     op.stepOverPercent  = m_opStepOver->value();
 }
 
+// ---------------------------------------------------------------------------
+// Follow the program in the G-code pane during playback
+// ---------------------------------------------------------------------------
+void MainWindow::followGCodeInPlayback(std::size_t previewIndex)
+{
+    if (!m_gcode || !m_followGCode)
+        return;
+
+    if (previewIndex >= m_previewLines.size())
+        return;
+
+    const int line = m_previewLines[previewIndex];
+    if (line < 0)
+        return;
+
+    QTextBlock block = m_gcode->document()->findBlockByNumber(line);
+    if (!block.isValid())
+        return;
+
+    // Scroll so the block sits about a third of the way down: the lines just executed stay
+    // visible above it, and the ones coming up fill the rest.
+    {
+        QScrollBar* bar = m_gcode->verticalScrollBar();
+        const int lineHeight = std::max(1, m_gcode->fontMetrics().height());
+        const int visible = std::max(1, m_gcode->viewport()->height() / lineHeight);
+        bar->setValue(std::max(0, line - visible / 3));
+    }
+
+    // Highlight the whole block. The text cursor is deliberately left in place: moving it
+    // would scroll the view again and undo the position just set.
+    QTextCursor c(block);
+    c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+
+    QTextEdit::ExtraSelection sel;
+    sel.cursor = c;
+    sel.format.setBackground(QColor(0xff, 0xf0, 0xb0));   // amber
+    sel.format.setForeground(QColor(0x00, 0x00, 0x00));
+
+    m_gcode->setExtraSelections({sel});
+}
+
+void MainWindow::clearGCodeFollow()
+{
+    if (m_gcode)
+        m_gcode->setExtraSelections({});
+}
+
 // Playback
 // ---------------------------------------------------------------------------
 void MainWindow::loadPlayback(const AnnotatedToolpath& path)
@@ -1821,6 +1868,14 @@ void MainWindow::applyPlaybackFrame()
 
     // The two views are in separate windows now, so both are updated unconditionally.
     m_preview->setSimulationOverlay(traversed, true, tp.x, tp.y, tp.z, radius);
+
+    // Follow the program in the G-code pane.
+    //
+    // The simulation is a way to check what a program does, and that check is done by
+    // reading the block being executed at the same time as watching the cutter. Without
+    // this the pane sits at the top while a 5000-line program runs, and the connection
+    // between a suspicious move and the line that produced it has to be made by hand.
+    followGCodeInPlayback(tp.index);
 
 #ifdef MYCAM_HAS_OCCT
     // Drive the 3D view from the same frame.
@@ -2079,6 +2134,12 @@ void MainWindow::onBuildProgram()
 
     m_gcode->setPlainText(QString::fromUtf8(r.code.c_str()));
     m_preview->setAnnotatedToolpath(r.preview);
+
+    // Keep the point-to-line map so playback can scroll the pane to the block being
+    // executed.
+    m_previewLines = r.previewLine;
+    m_followGCode  = true;
+
     loadPlayback(r.preview);
 
     // From here the panes hold a multi-operation program; auto-regeneration must not
@@ -2235,8 +2296,9 @@ void MainWindow::regenerateDrilling(bool reportErrors)
 void MainWindow::regenerate(bool reportErrors)
 {
     // A single-operation rebuild replaces whatever is in the panes, so the panes no longer
-    // hold a multi-operation program.
+    // hold a multi-operation program. Its line map no longer matches the text either.
     m_gcodeMultiOperation = false;
+    m_previewLines.clear();
 
     if (m_contour.size() < 3)
     {

@@ -117,6 +117,13 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
         g += ")\n";
     }
 
+    // Line count of everything written so far - the "%", the program number and the
+    // operation list - so the line numbers recorded for each move are absolute.
+    res.lineCount = 0;
+    for (char c : g)
+        if (c == '\n')
+            ++res.lineCount;
+
     int currentTool = -1;   // -1 = nothing in the spindle yet
 
     // Path of the most recent pocket operation, kept so a following CornerClean pass
@@ -131,6 +138,10 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
         ProgramResult::Step step;
         step.index = static_cast<int>(i);
         step.label = op.label();
+
+        // Where this operation's preview points start, so the body's moves can be mapped
+        // back onto exactly those points.
+        const std::size_t previewMark = res.preview.size();
 
         // ---- skip what has nothing to do ----
         //
@@ -346,9 +357,68 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
             }
         }
 
+        // ---- append the operation body and map its moves to line numbers ----
+        //
+        // previewLine is filled here, at the moment the block layout is known: the line
+        // each preview point becomes is the current line count plus its offset inside the
+        // body. Reconstructing that later by matching coordinates would drift, because the
+        // writer rounds every coordinate it prints.
+        {
+            const std::size_t firstPreview = previewMark;
+            const std::size_t pointCount   = res.preview.size() - firstPreview;
+
+            // Line index of the body's first line within g.
+            const int bodyStartLine = res.lineCount;
+
+            // Walk the body, and for each emitted move (a line starting with G0/G1/G2/G3)
+            // assign the next preview point to it. Points beyond the body's move count
+            // (a rapid the writer merged into an earlier line) get the last known line.
+            std::vector<int> moveLines;
+            moveLines.reserve(pointCount);
+
+            int line = bodyStartLine;
+            std::size_t pos = 0;
+
+            while (pos < body.size())
+            {
+                const std::size_t nl = body.find('\n', pos);
+                const std::string one = body.substr(pos, nl == std::string::npos
+                                                             ? std::string::npos
+                                                             : nl - pos);
+
+                if (one.rfind("G0", 0) == 0 || one.rfind("G1", 0) == 0 ||
+                    one.rfind("G2", 0) == 0 || one.rfind("G3", 0) == 0)
+                {
+                    moveLines.push_back(line);
+                }
+
+                if (nl == std::string::npos)
+                    break;
+
+                pos = nl + 1;
+                ++line;
+            }
+
+            res.previewLine.resize(res.preview.size(), -1);
+
+            for (std::size_t k = 0; k < pointCount; ++k)
+            {
+                if (k < moveLines.size())
+                    res.previewLine[firstPreview + k] = moveLines[k];
+                else if (!moveLines.empty())
+                    res.previewLine[firstPreview + k] = moveLines.back();
+            }
+
+            res.lineCount = bodyStartLine;
+            for (char c : body)
+                if (c == '\n')
+                    ++res.lineCount;
+        }
+
         g += body;
         g += "M09\n";
         g += "M05\n";
+        res.lineCount += 2;
 
         step.ok = true;
         res.steps.push_back(step);

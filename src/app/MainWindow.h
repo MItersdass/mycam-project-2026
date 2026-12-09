@@ -233,6 +233,19 @@ private:
     double m_importedMinZ = 0.0;
     double m_importedMaxZ = 0.0;
 
+    // G-code line number of each preview point, so playback can scroll the pane to the
+    // block being executed. Empty when the panes hold a single-operation toolpath.
+    std::vector<int> m_previewLines;
+
+    // Follow the program during playback. Cleared when the user scrolls the pane by hand,
+    // re-armed when playback restarts.
+    bool m_followGCode = true;
+
+    // Scrolls the G-code pane to the block for preview point previewIndex and highlights
+    // it. Does nothing when there is no line map.
+    void followGCodeInPlayback(std::size_t previewIndex);
+    void clearGCodeFollow();
+
     // Rebuilds the list widget from m_operations.
     // Applies the imported model's Z range to every operation. Call after import.
     void syncOperationsToModel();
