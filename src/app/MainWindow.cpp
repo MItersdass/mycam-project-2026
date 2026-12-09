@@ -605,6 +605,7 @@ void MainWindow::buildUi()
             if (m_operations[static_cast<std::size_t>(row)].type != type)
             {
                 m_operations[static_cast<std::size_t>(row)] = makeDefaultOperation(type);
+                syncOperationsToModel();
                 refreshOperationList();
                 loadOperationEditor(row);
             }
@@ -640,6 +641,10 @@ void MainWindow::buildUi()
                            : OperationType::Pocket;
 
             m_operations.insert(m_operations.begin() + at, makeDefaultOperation(type));
+
+            // Give the new row the model's Z range, like the others. Without this a
+            // freshly added operation kept stockTopZ = 0 and cut nothing.
+            syncOperationsToModel();
 
             refreshOperationList();
             if (m_opsList)
@@ -686,11 +691,18 @@ void MainWindow::buildUi()
                 m_opsList->setCurrentRow(row + 1);
         });
 
-        // Start with the sequence the fixed version used to build: drill, pocket, clean.
+        // Build the default list with the model's Z range already applied.
+        //
+        // makeDefaultOperation() cannot know the model, and its stockTopZ = 0 default made
+        // every drill pass compute a depth of 2 mm from a part whose top is at Z=16. That
+        // depth is what decides G81 versus G83, so the program asked for a plain drilling
+        // cycle on an 18 mm deep Ø3.5 hole - a drill that would break.
         m_operations.clear();
         m_operations.push_back(makeDefaultOperation(OperationType::Drill));
         m_operations.push_back(makeDefaultOperation(OperationType::Pocket));
         m_operations.push_back(makeDefaultOperation(OperationType::CornerClean));
+
+        syncOperationsToModel();
 
         refreshOperationList();
         m_opsList->setCurrentRow(0);
@@ -1645,6 +1657,31 @@ void MainWindow::findInGCode(const QString& text, bool forward)
 // ---------------------------------------------------------------------------
 // Editable operation list
 // ---------------------------------------------------------------------------
+void MainWindow::syncOperationsToModel()
+{
+    // Every operation's stock top and final depth come from the model, not from a
+    // constant baked into the defaults.
+    //
+    // The drill depth in particular is only correct when stockTopZ matches the real top
+    // face: generateDrilling() measures from there, and that measurement decides whether
+    // the cycle is G81 or G83. With a hard-coded 0 against a part whose top is at 16 the
+    // depth came out as 2 mm, the drilling ratio as 0.6, and an 18 mm hole got a plain
+    // drilling cycle instead of a peck cycle.
+    if (m_importedMaxZ <= m_importedMinZ)
+        return;   // no model imported yet
+
+    for (OperationItem& op : m_operations)
+    {
+        op.stockTopZ = m_importedMaxZ;
+        op.finalZ    = m_importedMinZ;
+
+        // The clearance plane must stay above the stock, or the machine rapid-moves into
+        // the part between holes.
+        if (op.safeZ <= op.stockTopZ)
+            op.safeZ = op.stockTopZ + 10.0;
+    }
+}
+
 void MainWindow::refreshOperationList()
 {
     if (!m_opsList)
@@ -2664,6 +2701,14 @@ void MainWindow::onLoadStep()
     // 3D faces, not from the 2D contour, which is the only way to know how deep a
     // hole goes.
     m_holeInfo = imported.holes;
+
+    // Remember the model's Z range and push it into every operation, so drilling depth
+    // and the clearance plane match this part rather than the defaults.
+    m_importedMinZ = imported.minZ;
+    m_importedMaxZ = imported.maxZ;
+    syncOperationsToModel();
+    refreshOperationList();
+    loadOperationEditor(m_opsList ? m_opsList->currentRow() : -1);
 
     // Show the holes that were found; they are machined together with the outer
     // contour by regenerate().

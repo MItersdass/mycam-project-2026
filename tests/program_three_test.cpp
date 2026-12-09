@@ -246,6 +246,57 @@ int main()
         check(r.preview.size() > 100, "the preview has a substantial path");
     }
 
+    // =====================================================================
+    // 7. a deep hole gets a peck cycle, not a plain drill
+    // =====================================================================
+    //
+    // The cycle depends on the depth measured from stockTopZ to the hole bottom. When the
+    // operation carried a stockTopZ of 0 against a part whose top is at Z=16, the depth
+    // came out as 2 mm, the ratio as 0.6, and an 18 mm Ø3.5 hole was given G81 - a drill
+    // that would break. This checks the program actually asks for G83 there.
+    std::printf("\n[7] a deep hole gets G83\n");
+    {
+        std::vector<HoleInfo> deepHoles;
+        HoleInfo h;
+        h.center   = Point2{0.0, 0.0};
+        h.diameter = 3.5;
+        h.topZ     = 16.0;
+        h.bottomZ  = 0.0;
+        h.through  = true;
+        h.vertical = true;
+        deepHoles.push_back(h);
+
+        Operation deep;
+        deep.type          = OperationType::Drill;
+        deep.tool.number   = 2;
+        deep.tool.diameter = 3.5;
+        deep.spindleSpeed  = 3000.0;
+        deep.feedRate      = 100.0;
+        deep.safeZ         = 26.0;
+        deep.stockTopZ     = 16.0;   // the model's real top
+        deep.retractZ      = 2.0;
+
+        const ProgramResult dr =
+            buildProgram({deep}, deepHoles, outline, {}, po);
+
+        if (!dr.ok)
+        {
+            std::printf("    failed: %s\n", dr.error.c_str());
+            check(false, "deep drill program builds");
+        }
+        else
+        {
+            const bool g83 = dr.code.find("G83") != std::string::npos;
+            const bool g81 = dr.code.find("G81") != std::string::npos;
+
+            std::printf("    G83 present: %s, G81 present: %s\n",
+                        g83 ? "yes" : "no", g81 ? "yes" : "no");
+
+            check(g83, "an 18 mm Ø3.5 hole uses G83 peck drilling");
+            check(!g81, "it does not also emit a plain G81");
+        }
+    }
+
     std::printf("\nresult: %s (%d failures)\n",
                 g_failures == 0 ? "ALL PASSED" : "FAILURES", g_failures);
 

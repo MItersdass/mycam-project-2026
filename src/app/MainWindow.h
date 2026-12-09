@@ -229,7 +229,14 @@ private:
     // regeneration does not replace it with a single-operation toolpath.
     bool m_gcodeMultiOperation = false;
 
+    // Z range of the imported model, kept so operation depths can be refreshed.
+    double m_importedMinZ = 0.0;
+    double m_importedMaxZ = 0.0;
+
     // Rebuilds the list widget from m_operations.
+    // Applies the imported model's Z range to every operation. Call after import.
+    void syncOperationsToModel();
+
     void refreshOperationList();
     // Copies the selected row's fields into the editor controls.
     void loadOperationEditor(int row);
