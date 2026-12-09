@@ -778,52 +778,139 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
 
             if (thinAxis > 1e-6 && longAxis > 1e-6)
             {
+                // Passes run along the LONG axis, advancing across the SHORT one, and are
+                // clipped to the interior so they do not run outside the region the
+                // concentric loops already cleared.
+                //
+                // Running them along the long axis is what keeps the count down: covering
+                // the same area with passes laid the other way needs several times as many
+                // moves for no extra coverage.
                 const bool alongX = (width >= height);
 
-                // Coordinate range across the band, and the length along it.
-                const double lo   = alongX ? minY : minX;
-                const double hi   = alongX ? maxY : maxX;
-                const double lenLo = alongX ? minX : minY;
-                const double lenHi = alongX ? maxX : maxY;
+                // Across-range (the short axis) and the along-range it spans.
+                const double lo     = alongX ? minY : minX;
+                const double hi     = alongX ? maxY : maxX;
+                const double lenLo  = alongX ? minX : minY;
+                const double lenHi  = alongX ? maxX : maxY;
+                const double r      = tool.radius();
 
-                const double span = hi - lo;
-                const double r    = tool.radius();
+                // A pass covers 2r across. It may sit at most r inside each edge, so the
+                // usable band is [lo + r, hi - r]; anything narrower than one pass is
+                // covered by a single pass down the middle.
+                const double usableLo = lo + r;
+                const double usableHi = hi - r;
 
-                // One pass covers 2r. Cover [lo, hi] by placing passes at
-                // lo + r, lo + r + stepOver, ... while the pass centre is still
-                // inside the band.
-                if (span > 2.0 * r + 1e-9)
+                std::vector<double> ats;
+                if (usableHi <= usableLo + 1e-9)
                 {
-                    const int passes =
-                        static_cast<int>(std::ceil((span - 2.0 * r) / std::max(stepOver, 1e-6))) + 1;
+                    ats.push_back(0.5 * (lo + hi));
+                }
+                else
+                {
+                    const double usable = usableHi - usableLo;
+                    int passes = static_cast<int>(std::floor(usable / std::max(stepOver, 1e-6))) + 1;
 
-                    // Never emit more than a sane number: a degenerate band must
-                    // not explode the program.
-                    const int capped = std::min(passes, 2000);
+                    // Never emit more than a sane number: a degenerate band must not
+                    // explode the program.
+                    passes = std::min(passes, 2000);
 
-                    for (int k = 0; k < capped; ++k)
+                    for (int k = 0; k < passes; ++k)
+                        ats.push_back(usableLo + k * stepOver);
+
+                    // The final pass is pulled back to the far edge so the band is closed
+                    // rather than overshot.
+                    if (!ats.empty() && ats.back() < usableHi - 1e-9)
+                        ats.back() = usableHi;
+                }
+
+                for (double at : ats)
+                {
+                    // Clip the pass against the innermost loop: it must not run into the
+                    // wall or through a hole the loops go around. For a convex-ish band a
+                    // simple conservative trim to the loop's extent at this coordinate is
+                    // enough.
+                    double a = lenLo;
+                    double b = lenHi;
+
+                    if (alongX)
                     {
-                        double at = lo + r + k * stepOver;
-
-                        // The last pass is clamped to the far side so the band is
-                        // closed rather than overshot.
-                        if (k == capped - 1)
-                            at = std::min(at, hi - r);
-                        at = std::max(at, lo + r);
-
-                        Contour pass;
-                        if (alongX)
+                        // Trim to the x-extent of the innermost loop at this y.
+                        bool found = false;
+                        double lx = lenLo, hx = lenHi;
+                        for (std::size_t i = 0; i < inner.size(); ++i)
                         {
-                            pass.push_back(Point2{lenLo, at});
-                            pass.push_back(Point2{lenHi, at});
+                            const Point2& p = inner[i];
+                            const Point2& q = inner[(i + 1) % inner.size()];
+                            const double y0 = p.y, y1 = q.y;
+                            if ((at < std::min(y0, y1) - 1e-9) ||
+                                (at > std::max(y0, y1) + 1e-9))
+                                continue;
+                            if (std::fabs(y1 - y0) < 1e-9)
+                            {
+                                lx = std::min(lx, std::min(p.x, q.x));
+                                hx = std::max(hx, std::max(p.x, q.x));
+                                found = true;
+                                continue;
+                            }
+                            const double t = (at - y0) / (y1 - y0);
+                            const double x = p.x + t * (q.x - p.x);
+                            lx = std::min(lx, x);
+                            hx = std::max(hx, x);
+                            found = true;
                         }
-                        else
+                        if (found)
                         {
-                            pass.push_back(Point2{at, lenLo});
-                            pass.push_back(Point2{at, lenHi});
+                            a = std::max(lenLo, lx);
+                            b = std::min(lenHi, hx);
                         }
-                        loops.push_back(pass);
                     }
+                    else
+                    {
+                        bool found = false;
+                        double ly = lenLo, hy = lenHi;
+                        for (std::size_t i = 0; i < inner.size(); ++i)
+                        {
+                            const Point2& p = inner[i];
+                            const Point2& q = inner[(i + 1) % inner.size()];
+                            const double x0 = p.x, x1 = q.x;
+                            if ((at < std::min(x0, x1) - 1e-9) ||
+                                (at > std::max(x0, x1) + 1e-9))
+                                continue;
+                            if (std::fabs(x1 - x0) < 1e-9)
+                            {
+                                ly = std::min(ly, std::min(p.y, q.y));
+                                hy = std::max(hy, std::max(p.y, q.y));
+                                found = true;
+                                continue;
+                            }
+                            const double t = (at - x0) / (x1 - x0);
+                            const double y = p.y + t * (q.y - p.y);
+                            ly = std::min(ly, y);
+                            hy = std::max(hy, y);
+                            found = true;
+                        }
+                        if (found)
+                        {
+                            a = std::max(lenLo, ly);
+                            b = std::min(lenHi, hy);
+                        }
+                    }
+
+                    if (b - a <= 1e-9)
+                        continue;
+
+                    Contour pass;
+                    if (alongX)
+                    {
+                        pass.push_back(Point2{a, at});
+                        pass.push_back(Point2{b, at});
+                    }
+                    else
+                    {
+                        pass.push_back(Point2{at, a});
+                        pass.push_back(Point2{at, b});
+                    }
+                    loops.push_back(pass);
                 }
             }
         }
@@ -866,6 +953,53 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
 
     std::stable_partition(loops.begin(), loops.end(),
                           [](const Contour& c) { return c.size() >= 3; });
+
+    // Rotate every loop so its entry point is the one nearest the previous loop's exit.
+    //
+    // A loop is a closed path, so any vertex can be its first one. Left as produced by
+    // the offsetter, each loop started at an arbitrary vertex, and in continuous mode the
+    // connecting move ran from wherever the previous loop ended to wherever the next one
+    // happened to begin - measured on a pocket that was a diagonal right across the part,
+    // cutting through material that had not been cleared yet. Choosing the nearest vertex
+    // makes the connecting move about one step over, which is what the design (and the
+    // comment below) assumes.
+    {
+        Point2 anchor = loops.empty() ? Point2{0.0, 0.0} : loops.front().front();
+        bool first = true;
+
+        for (Contour& loop : loops)
+        {
+            if (loop.size() < 2)
+                continue;
+
+            if (first)
+            {
+                // Keep the outer loop's own entry; it follows a plunge from clear air.
+                anchor = loop.back();
+                first = false;
+                continue;
+            }
+
+            std::size_t best = 0;
+            double bestDist = -1.0;
+            for (std::size_t i = 0; i < loop.size(); ++i)
+            {
+                const double d = length(loop[i] - anchor);
+                if (bestDist < 0.0 || d < bestDist)
+                {
+                    bestDist = d;
+                    best = i;
+                }
+            }
+
+            if (best != 0)
+                std::rotate(loop.begin(),
+                            loop.begin() + static_cast<std::ptrdiff_t>(best),
+                            loop.end());
+
+            anchor = loop.back();
+        }
+    }
 
     for (double z : levels)
     {

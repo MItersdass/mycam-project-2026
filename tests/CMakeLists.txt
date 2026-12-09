@@ -151,6 +151,12 @@ add_executable(corner_clean_test corner_clean_test.cpp ${CORE_SOURCES})
 cam_setup_target(corner_clean_test)
 
 # ---------------------------------------------------------------------------
+# 11. Pocket path sanity: no traverse across the part
+# ---------------------------------------------------------------------------
+add_executable(pocket_path_test pocket_path_test.cpp ${CORE_SOURCES})
+cam_setup_target(pocket_path_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -170,3 +176,4 @@ add_test(NAME program_test COMMAND program_test)
 add_test(NAME validator_test COMMAND validator_test)
 add_test(NAME playback_test COMMAND playback_test)
 add_test(NAME corner_clean_test COMMAND corner_clean_test)
+add_test(NAME pocket_path_test COMMAND pocket_path_test)
