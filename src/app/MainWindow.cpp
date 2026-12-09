@@ -23,6 +23,8 @@
 #include <QShortcut>
 #include <QTextDocument>
 #include <QLabel>
+#include <QScrollBar>
+#include <QTextEdit>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -1488,7 +1490,39 @@ void MainWindow::findInGCode(const QString& text, bool forward)
     }
 
     m_gcode->setTextCursor(hit);
+
+    // Centre the hit rather than merely making it visible.
+    //
+    // ensureCursorVisible() scrolls the minimum amount, which with a match near the edge
+    // of a tall viewport leaves it a line or two from the border - and then the line
+    // above and below look like the match. Scrolling the match to the middle makes it
+    // unmistakable which line the counter refers to.
+    {
+        const int lineNo = hit.blockNumber();
+        QScrollBar* bar = m_gcode->verticalScrollBar();
+        const int visible = m_gcode->viewport()->height() / std::max(1, m_gcode->fontMetrics().height());
+        bar->setValue(std::max(0, lineNo - visible / 2));
+    }
+
     m_gcode->ensureCursorVisible();
+
+    // Highlight the entire line the match sits on, not just the matched text.
+    //
+    // In G-code the interesting thing is usually the whole block - the comment line that
+    // starts an operation, or the move that goes with a coordinate - and a thin selection
+    // around a few characters is easy to miss in a wall of F500.0.
+    {
+        QTextCursor lineCursor(hit);
+        lineCursor.movePosition(QTextCursor::StartOfBlock);
+        lineCursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+
+        QTextEdit::ExtraSelection sel;
+        sel.cursor = lineCursor;
+        sel.format.setBackground(QColor(0xff, 0xf3, 0xcd));   // pale amber
+        sel.format.setForeground(QColor(0x00, 0x00, 0x00));
+
+        m_gcode->setExtraSelections({sel});
+    }
 
     // Count the total number of hits and report the position of this one, so the user
     // knows whether they are on the first of twelve or the last of one.
