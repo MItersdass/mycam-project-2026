@@ -189,6 +189,8 @@ list(APPEND APP_SOURCES
     src/gcode/ParamCheck.h
     src/gcode/Program.cpp
     src/gcode/Program.h
+    src/app/OperationItem.cpp
+    src/app/OperationItem.h
     src/app/PresetStore.cpp
     src/app/PresetStore.h
 )

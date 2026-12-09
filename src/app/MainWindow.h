@@ -14,6 +14,7 @@
 #include <QString>
 
 #include "app/PresetStore.h"
+#include "app/OperationItem.h"
 #include "gcode/ParamCheck.h"
 #include "geometry/StepImporter.h"
 #include "model/Tool.h"
@@ -29,6 +30,7 @@ class QLabel;
 class QLineEdit;
 class QShortcut;
 class QSlider;
+class QListWidget;
 class QToolButton;
 class QTimer;
 
@@ -177,10 +179,6 @@ private:
     QComboBox*      m_material     = nullptr;   // 工件材料（影响参数建议）
 
     // --- multi-operation program ---
-    QSpinBox*       m_drillNumber   = nullptr;   // drill spindle number
-    QDoubleSpinBox* m_drillDiameter = nullptr;   // drill diameter
-    QSpinBox*       m_drillSpeed    = nullptr;   // drill spindle speed
-    QDoubleSpinBox* m_drillFeed     = nullptr;   // drill feed rate
     QPushButton*    m_buildProgramBtn = nullptr;
 
     // --- playback strip ---
@@ -207,13 +205,32 @@ private:
     ContourPreview* m_preview  = nullptr;
     QPlainTextEdit* m_gcode    = nullptr;
 
-    // Corner cleaning (rest machining with a smaller cutter).
-    QGroupBox*      m_cleanBox        = nullptr;
-    QSpinBox*       m_cleanToolNumber = nullptr;
-    QDoubleSpinBox* m_cleanDiameter   = nullptr;
-    QSpinBox*       m_cleanSpeed      = nullptr;
-    QDoubleSpinBox* m_cleanFeed       = nullptr;
-    QLabel*         m_cleanInfo       = nullptr;
+
+
+    // ---- editable operation list ----
+    QListWidget*    m_opsList        = nullptr;
+    QToolButton*    m_opAddBtn       = nullptr;
+    QToolButton*    m_opRemoveBtn    = nullptr;
+    QToolButton*    m_opUpBtn        = nullptr;
+    QToolButton*    m_opDownBtn      = nullptr;
+    QWidget*        m_opEditor       = nullptr;
+    QComboBox*      m_opType         = nullptr;
+    QSpinBox*       m_opToolNumber   = nullptr;
+    QDoubleSpinBox* m_opDiameter     = nullptr;
+    QSpinBox*       m_opSpeed        = nullptr;
+    QDoubleSpinBox* m_opFeed         = nullptr;
+    QDoubleSpinBox* m_opPlunge       = nullptr;
+    QDoubleSpinBox* m_opCutDepth     = nullptr;
+    QDoubleSpinBox* m_opStepOver     = nullptr;
+
+    std::vector<OperationItem> m_operations;
+
+    // Rebuilds the list widget from m_operations.
+    void refreshOperationList();
+    // Copies the selected row's fields into the editor controls.
+    void loadOperationEditor(int row);
+    // Copies the editor controls back into the selected row.
+    void storeOperationEditor(int row);
 
     // G-code find bar.
     QWidget*        m_findBar      = nullptr;

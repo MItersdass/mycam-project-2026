@@ -1,4 +1,4 @@
-#include "app/MainWindow.h"
+﻿#include "app/MainWindow.h"
 
 #include <QAction>
 #include <QApplication>
@@ -22,6 +22,7 @@
 #include <QInputDialog>
 #include <QShortcut>
 #include <QTextDocument>
+#include <QListWidget>
 #include <QLabel>
 #include <QScrollBar>
 #include <QTextEdit>
@@ -372,74 +373,6 @@ void MainWindow::buildUi()
         syncStepOver();
     }
 
-    // Corner cleaning group
-    //
-    // The roughing pass cannot reach the corners of a pocket - the cutter's centre stops
-    // one radius from each wall - so a small percentage of the area is always left
-    // behind. This group adds the pass a machinist would make: a smaller cutter that
-    // follows each corner.
-    {
-        m_cleanBox = new QGroupBox(QStringLiteral("清角"), paramPanel);
-        m_cleanBox->setCheckable(true);
-        m_cleanBox->setChecked(false);
-        m_cleanBox->setToolTip(
-            QStringLiteral("挖腔后换一把小刀清拐角残料。\n"
-                           "挖腔用大刀时，每个内拐角都会留一点切不到的材料\n"
-                           "（刀具半径决定），清角工序用更小的刀把它切干净。"));
-
-        auto* form = new QFormLayout(m_cleanBox);
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
-
-        m_cleanToolNumber = new QSpinBox(m_cleanBox);
-        guardWheel(m_cleanToolNumber);
-        m_cleanToolNumber->setRange(1, 99);
-        m_cleanToolNumber->setValue(3);
-        m_cleanToolNumber->setPrefix(QStringLiteral("T"));
-
-        m_cleanDiameter = makeDoubleSpin(m_cleanBox, 0.1, 50.0, 0.5, 2,
-                                         QStringLiteral(" mm"));
-        m_cleanDiameter->setValue(2.00);
-        m_cleanDiameter->setToolTip(
-            QStringLiteral("清角刀直径，应明显小于挖腔刀。\n"
-                           "越小能进的拐角越尖，但也越容易断。"));
-
-        m_cleanSpeed = makeSpin(m_cleanBox, 100, 30000, 500, QStringLiteral(" rpm"));
-        m_cleanSpeed->setValue(9000);
-        m_cleanSpeed->setToolTip(QStringLiteral("小刀需要更高的转速才能达到切削速度。"));
-
-        m_cleanFeed = makeDoubleSpin(m_cleanBox, 10.0, 5000.0, 10.0, 0,
-                                     QStringLiteral(" mm/min"));
-        m_cleanFeed->setValue(150.0);
-
-        m_cleanInfo = new QLabel(m_cleanBox);
-        m_cleanInfo->setWordWrap(true);
-        m_cleanInfo->setStyleSheet(
-            QStringLiteral("color:#555c66; font-size:11px;"));
-        m_cleanInfo->setText(QStringLiteral("挖腔后自动分析残料并清角"));
-
-        form->addRow(QStringLiteral("刀号"), m_cleanToolNumber);
-        form->addRow(QStringLiteral("直径"), m_cleanDiameter);
-        form->addRow(QStringLiteral("转速"), m_cleanSpeed);
-        form->addRow(QStringLiteral("进给"), m_cleanFeed);
-        form->addRow(QString(), m_cleanInfo);
-
-        paramLayout->addWidget(m_cleanBox);
-
-        // The tool number must differ from the milling and drilling ones, otherwise the
-        // post-processor omits the tool change and the machine keeps the wrong cutter.
-        auto syncClean = [this]()
-        {
-            const bool on = m_cleanBox->isChecked();
-            m_cleanToolNumber->setEnabled(on);
-            m_cleanDiameter->setEnabled(on);
-            m_cleanSpeed->setEnabled(on);
-            m_cleanFeed->setEnabled(on);
-        };
-        connect(m_cleanBox, &QGroupBox::toggled, this, [syncClean](bool) { syncClean(); });
-        syncClean();
-    }
-
     // Preset group
     {
         auto* box = new QGroupBox(QStringLiteral("参数预设"), paramPanel);
@@ -550,84 +483,230 @@ void MainWindow::buildUi()
     // One program that changes tools, instead of two programs the operator has to
     // run in order. The operations are built from the current settings: a drill for
     // every hole in the model, then a pocket or contour with the tool on screen.
+    //
+    // ---- operation list ----
+    //
+    // Replaces the fixed "drill then mill" pair. Each row is one operation; the buttons
+    // add, remove and reorder them, and selecting a row shows that operation's own tool,
+    // speeds and depths below the list. A program of four or five passes is normal on a
+    // real part - rough, semi-finish, finish, clean the corners - and a fixed sequence
+    // cannot express that.
     {
-        auto* box = new QGroupBox(QStringLiteral("完整程序（含换刀）"), paramPanel);
+        auto* box = new QGroupBox(QStringLiteral("工序列表"), paramPanel);
         auto* vbox = new QVBoxLayout(box);
 
+        m_opsList = new QListWidget(box);
+        m_opsList->setMinimumHeight(110);
+        m_opsList->setSelectionMode(QAbstractItemView::SingleSelection);
+        vbox->addWidget(m_opsList);
+
+        auto* buttons = new QHBoxLayout();
+        buttons->setSpacing(4);
+
+        m_opAddBtn    = new QToolButton(box);
+        m_opRemoveBtn = new QToolButton(box);
+        m_opUpBtn     = new QToolButton(box);
+        m_opDownBtn   = new QToolButton(box);
+
+        m_opAddBtn->setText(QStringLiteral("+ 添加"));
+        m_opRemoveBtn->setText(QStringLiteral("− 删除"));
+        m_opUpBtn->setText(QStringLiteral("↑ 上移"));
+        m_opDownBtn->setText(QStringLiteral("↓ 下移"));
+
+        m_opAddBtn->setToolTip(QStringLiteral("在选中行之后插入一道工序"));
+        m_opRemoveBtn->setToolTip(QStringLiteral("删除选中的工序"));
+        m_opUpBtn->setToolTip(QStringLiteral("上移选中的工序"));
+        m_opDownBtn->setToolTip(QStringLiteral("下移选中的工序"));
+
+        buttons->addWidget(m_opAddBtn);
+        buttons->addWidget(m_opRemoveBtn);
+        buttons->addWidget(m_opUpBtn);
+        buttons->addWidget(m_opDownBtn);
+        buttons->addStretch(1);
+        vbox->addLayout(buttons);
+
+        // ---- editor for the selected row ----
+        m_opEditor = new QWidget(box);
+        {
+            auto* form = new QFormLayout(m_opEditor);
+            form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+            form->setRowWrapPolicy(QFormLayout::DontWrapRows);
+
+            m_opType = new QComboBox(m_opEditor);
+            guardWheel(m_opType);
+            m_opType->addItem(QStringLiteral("钻孔"), static_cast<int>(OperationType::Drill));
+            m_opType->addItem(QStringLiteral("挖腔"), static_cast<int>(OperationType::Pocket));
+            m_opType->addItem(QStringLiteral("轮廓铣"), static_cast<int>(OperationType::Contour));
+            m_opType->addItem(QStringLiteral("清角"),
+                              static_cast<int>(OperationType::CornerClean));
+
+            m_opToolNumber = new QSpinBox(m_opEditor);
+            guardWheel(m_opToolNumber);
+            m_opToolNumber->setRange(1, 99);
+
+            m_opDiameter = makeDoubleSpin(m_opEditor, 0.1, 100.0, 0.5, 2,
+                                          QStringLiteral(" mm"));
+            m_opSpeed = makeSpin(m_opEditor, 100, 40000, 500, QStringLiteral(" rpm"));
+            m_opFeed  = makeDoubleSpin(m_opEditor, 1.0, 10000.0, 10.0, 0,
+                                       QStringLiteral(" mm/min"));
+            m_opPlunge = makeDoubleSpin(m_opEditor, 1.0, 10000.0, 10.0, 0,
+                                        QStringLiteral(" mm/min"));
+            m_opCutDepth = makeDoubleSpin(m_opEditor, 0.05, 50.0, 0.1, 2,
+                                          QStringLiteral(" mm"));
+            m_opStepOver = makeDoubleSpin(m_opEditor, 20.0, 100.0, 5.0, 0,
+                                          QStringLiteral(" % 直径"));
+
+            form->addRow(QStringLiteral("类型"), m_opType);
+            form->addRow(QStringLiteral("刀号"), m_opToolNumber);
+            form->addRow(QStringLiteral("直径"), m_opDiameter);
+            form->addRow(QStringLiteral("转速"), m_opSpeed);
+            form->addRow(QStringLiteral("进给"), m_opFeed);
+            form->addRow(QStringLiteral("下刀进给"), m_opPlunge);
+            form->addRow(QStringLiteral("每刀深度"), m_opCutDepth);
+            form->addRow(QStringLiteral("步距"), m_opStepOver);
+        }
+        vbox->addWidget(m_opEditor);
+
         auto* hint = new QLabel(
-            QStringLiteral("按当前参数生成一个包含多道工序的程序：\n"
-                           "先钻孔（模型里的所有圆柱孔），再铣削（当前刀路）。\n"
-                           "两道工序自动换刀，只需一个文件。"),
+            QStringLiteral("按从上到下的顺序执行，自动插入换刀。\n"
+                           "清角必须排在挖腔之后。"),
             box);
         hint->setWordWrap(true);
         hint->setStyleSheet(QStringLiteral("color:#555c66; font-size:11px;"));
         vbox->addWidget(hint);
 
-        auto* row = new QHBoxLayout();
-        m_drillNumber = new QSpinBox(box);
-         guardWheel(m_drillNumber);
-        m_drillNumber->setRange(1, 99);
-        // Default to a DIFFERENT number from the milling tool: the two are different
-        // cutters and sharing a number would silently skip the tool change.
-        m_drillNumber->setValue(2);
-        m_drillNumber->setPrefix(QStringLiteral("钻头 T"));
-        m_drillNumber->setToolTip(QStringLiteral("钻孔工序的刀具号。铣削用「刀具」组的刀具号。\n"
-                                                 "两者相同时不会重复换刀。"));
+        // ---- list behaviour ----
+        connect(m_opsList, &QListWidget::currentRowChanged, this, [this](int row)
+        {
+            loadOperationEditor(row);
+        });
 
-        m_drillDiameter = new QDoubleSpinBox(box);
-         guardWheel(m_drillDiameter);
-        m_drillDiameter->setRange(0.1, 50.0);
-        m_drillDiameter->setDecimals(2);
-        m_drillDiameter->setSingleStep(0.1);
-        m_drillDiameter->setValue(3.5);
-        m_drillDiameter->setSuffix(QStringLiteral(" mm"));
-        m_drillDiameter->setPrefix(QStringLiteral("Ø"));
-        m_drillDiameter->setToolTip(QStringLiteral("钻头直径，必须不大于孔径。"));
+        // Any edit is written straight through to the model, then the row text is
+        // refreshed so the summary always matches what the operation will do.
+        auto applyEditor = [this]()
+        {
+            const int row = m_opsList ? m_opsList->currentRow() : -1;
+            if (row < 0)
+                return;
+            storeOperationEditor(row);
+            refreshOperationList();
+        };
 
-        row->addWidget(m_drillNumber);
-        row->addWidget(m_drillDiameter);
-        vbox->addLayout(row);
+        connect(m_opType, &QComboBox::currentIndexChanged, this, [this](int)
+        {
+            // Changing the type replaces the row with that type's defaults: keeping the
+            // old speeds when switching from drilling to milling would carry a drill's
+            // 3000 rpm into an end mill.
+            const int row = m_opsList ? m_opsList->currentRow() : -1;
+            if (row < 0)
+                return;
 
-        // Drilling speeds are not milling speeds: a small drill turns faster and
-        // feeds far slower than an end mill of the same size. Deriving them from the
-        // milling values would spin the drill at the mill's speed and break it.
-        auto* row2 = new QHBoxLayout();
+            const auto type = static_cast<OperationType>(m_opType->currentData().toInt());
+            if (m_operations[static_cast<std::size_t>(row)].type != type)
+            {
+                m_operations[static_cast<std::size_t>(row)] = makeDefaultOperation(type);
+                refreshOperationList();
+                loadOperationEditor(row);
+            }
+        });
 
-        m_drillSpeed = new QSpinBox(box);
-         guardWheel(m_drillSpeed);
-        m_drillSpeed->setRange(100, 30000);
-        m_drillSpeed->setValue(3000);
-        m_drillSpeed->setSingleStep(100);
-        m_drillSpeed->setPrefix(QStringLiteral("S"));
-        m_drillSpeed->setSuffix(QStringLiteral(" rpm"));
-        m_drillSpeed->setToolTip(
-            QStringLiteral("钻孔转速。Ø3.5 钻铝约 3000-5000 rpm。"));
+        connect(m_opToolNumber, &QSpinBox::valueChanged, this, [applyEditor](int)
+        { applyEditor(); });
+        connect(m_opDiameter, &QDoubleSpinBox::valueChanged, this, [applyEditor](double)
+        { applyEditor(); });
+        connect(m_opSpeed, &QSpinBox::valueChanged, this, [applyEditor](int)
+        { applyEditor(); });
+        connect(m_opFeed, &QDoubleSpinBox::valueChanged, this, [applyEditor](double)
+        { applyEditor(); });
+        connect(m_opPlunge, &QDoubleSpinBox::valueChanged, this, [applyEditor](double)
+        { applyEditor(); });
+        connect(m_opCutDepth, &QDoubleSpinBox::valueChanged, this, [applyEditor](double)
+        { applyEditor(); });
+        connect(m_opStepOver, &QDoubleSpinBox::valueChanged, this, [applyEditor](double)
+        { applyEditor(); });
 
-        m_drillFeed = new QDoubleSpinBox(box);
-         guardWheel(m_drillFeed);
-        m_drillFeed->setRange(1.0, 2000.0);
-        m_drillFeed->setDecimals(0);
-        m_drillFeed->setValue(100.0);
-        m_drillFeed->setSingleStep(10.0);
-        m_drillFeed->setPrefix(QStringLiteral("F"));
-        m_drillFeed->setSuffix(QStringLiteral(" mm/min"));
-        m_drillFeed->setToolTip(
-            QStringLiteral("钻孔进给。经验值：转速 × 每转进给 0.02-0.05 mm。"));
+        connect(m_opAddBtn, &QToolButton::clicked, this, [this]()
+        {
+            const int at = (m_opsList && m_opsList->currentRow() >= 0)
+                               ? m_opsList->currentRow() + 1
+                               : static_cast<int>(m_operations.size());
 
-        row2->addWidget(m_drillSpeed);
-        row2->addWidget(m_drillFeed);
-        vbox->addLayout(row2);
+            // Default to whichever type is not already present, so a second "add" is
+            // useful instead of duplicating the row above.
+            OperationType type = OperationType::Pocket;
+            if (!m_operations.empty())
+                type = m_operations.back().type == OperationType::Pocket
+                           ? OperationType::Contour
+                           : OperationType::Pocket;
 
-        m_buildProgramBtn = new QPushButton(QStringLiteral("生成完整程序（钻孔 + 铣削）"), box);
-        m_buildProgramBtn->setToolTip(
-            QStringLiteral("生成包含换刀的完整 G 代码。需要先导入 STEP 模型。"));
-        connect(m_buildProgramBtn, &QPushButton::clicked,
-                this, [this]() { onBuildProgram(); });
-        vbox->addWidget(m_buildProgramBtn);
+            m_operations.insert(m_operations.begin() + at, makeDefaultOperation(type));
+
+            refreshOperationList();
+            if (m_opsList)
+                m_opsList->setCurrentRow(at);
+        });
+
+        connect(m_opRemoveBtn, &QToolButton::clicked, this, [this]()
+        {
+            const int row = m_opsList ? m_opsList->currentRow() : -1;
+            if (row < 0 || row >= static_cast<int>(m_operations.size()))
+                return;
+
+            m_operations.erase(m_operations.begin() + row);
+
+            refreshOperationList();
+            loadOperationEditor(m_opsList ? m_opsList->currentRow() : -1);
+        });
+
+        connect(m_opUpBtn, &QToolButton::clicked, this, [this]()
+        {
+            const int row = m_opsList ? m_opsList->currentRow() : -1;
+            if (row <= 0 || row >= static_cast<int>(m_operations.size()))
+                return;
+
+            std::swap(m_operations[static_cast<std::size_t>(row)],
+                      m_operations[static_cast<std::size_t>(row - 1)]);
+
+            refreshOperationList();
+            if (m_opsList)
+                m_opsList->setCurrentRow(row - 1);
+        });
+
+        connect(m_opDownBtn, &QToolButton::clicked, this, [this]()
+        {
+            const int row = m_opsList ? m_opsList->currentRow() : -1;
+            if (row < 0 || row + 1 >= static_cast<int>(m_operations.size()))
+                return;
+
+            std::swap(m_operations[static_cast<std::size_t>(row)],
+                      m_operations[static_cast<std::size_t>(row + 1)]);
+
+            refreshOperationList();
+            if (m_opsList)
+                m_opsList->setCurrentRow(row + 1);
+        });
+
+        // Start with the sequence the fixed version used to build: drill, pocket, clean.
+        m_operations.clear();
+        m_operations.push_back(makeDefaultOperation(OperationType::Drill));
+        m_operations.push_back(makeDefaultOperation(OperationType::Pocket));
+        m_operations.push_back(makeDefaultOperation(OperationType::CornerClean));
+
+        refreshOperationList();
+        m_opsList->setCurrentRow(0);
 
         paramLayout->addWidget(box);
     }
 
+    // Generate the program from the operation list above.
+    {
+        m_buildProgramBtn = new QPushButton(QStringLiteral("按工序列表生成程序"), paramPanel);
+        m_buildProgramBtn->setToolTip(
+            QStringLiteral("按列表顺序生成包含换刀的完整 G 代码。需要先导入 STEP 模型。"));
+        connect(m_buildProgramBtn, &QPushButton::clicked,
+                this, [this]() { onBuildProgram(); });
+        paramLayout->addWidget(m_buildProgramBtn);
+    }
     m_validationLabel = new QLabel(paramPanel);
     m_validationLabel->setWordWrap(true);
     m_validationLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1543,6 +1622,89 @@ void MainWindow::findInGCode(const QString& text, bool forward)
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Editable operation list
+// ---------------------------------------------------------------------------
+void MainWindow::refreshOperationList()
+{
+    if (!m_opsList)
+        return;
+
+    // Remember the selection so adding or reordering does not lose the user's place.
+    const int keep = m_opsList->currentRow();
+
+    m_opsList->blockSignals(true);
+    m_opsList->clear();
+
+    for (std::size_t i = 0; i < m_operations.size(); ++i)
+    {
+        auto* item = new QListWidgetItem(
+            QStringLiteral("%1. %2")
+                .arg(static_cast<int>(i) + 1)
+                .arg(utf8ToQString(m_operations[i].summary())));
+        item->setData(Qt::UserRole, static_cast<int>(i));
+        m_opsList->addItem(item);
+    }
+
+    m_opsList->blockSignals(false);
+
+    if (!m_operations.empty())
+    {
+        const int row = std::clamp(keep, 0, static_cast<int>(m_operations.size()) - 1);
+        m_opsList->setCurrentRow(row);
+    }
+}
+
+void MainWindow::loadOperationEditor(int row)
+{
+    if (row < 0 || row >= static_cast<int>(m_operations.size()))
+    {
+        m_opEditor->setEnabled(false);
+        return;
+    }
+
+    m_opEditor->setEnabled(true);
+
+    const OperationItem& op = m_operations[static_cast<std::size_t>(row)];
+
+    // Block every signal while filling: each setValue would otherwise fire the "user
+    // edited this" handler and write a half-populated row back into the list.
+    const QSignalBlocker b1(m_opType);
+    const QSignalBlocker b2(m_opToolNumber);
+    const QSignalBlocker b3(m_opDiameter);
+    const QSignalBlocker b4(m_opSpeed);
+    const QSignalBlocker b5(m_opFeed);
+    const QSignalBlocker b6(m_opPlunge);
+    const QSignalBlocker b7(m_opCutDepth);
+    const QSignalBlocker b8(m_opStepOver);
+
+    m_opType->setCurrentIndex(m_opType->findData(static_cast<int>(op.type)));
+    m_opToolNumber->setValue(op.toolNumber);
+    m_opDiameter->setValue(op.diameter);
+    m_opSpeed->setValue(op.spindleSpeed);
+    m_opFeed->setValue(op.feedRate);
+    m_opPlunge->setValue(op.plungeFeed);
+    m_opCutDepth->setValue(op.cutDepth);
+    m_opStepOver->setValue(op.stepOverPercent);
+}
+
+void MainWindow::storeOperationEditor(int row)
+{
+    if (row < 0 || row >= static_cast<int>(m_operations.size()))
+        return;
+
+    OperationItem& op = m_operations[static_cast<std::size_t>(row)];
+
+    op.type             = static_cast<OperationType>(m_opType->currentData().toInt());
+    op.toolNumber       = m_opToolNumber->value();
+    op.diameter         = m_opDiameter->value();
+    op.spindleSpeed     = m_opSpeed->value();
+    op.feedRate         = m_opFeed->value();
+    op.plungeFeed       = m_opPlunge->value();
+    op.cutDepth         = m_opCutDepth->value();
+    op.stepOverPercent  = m_opStepOver->value();
+}
+
 // Playback
 // ---------------------------------------------------------------------------
 void MainWindow::loadPlayback(const AnnotatedToolpath& path)
@@ -1712,19 +1874,16 @@ void MainWindow::updatePlaybackUi()
 // ---------------------------------------------------------------------------
 void MainWindow::onBuildProgram()
 {
-    if (m_holeInfo.empty())
+    if (m_operations.empty())
     {
-        QMessageBox::warning(
-            this, QStringLiteral("无法生成完整程序"),
-            QStringLiteral("没有孔信息。\n\n"
-                           "完整程序需要 STEP 模型里的圆柱孔——请先导入 STEP 文件。\n"
-                           "如果只需要铣削，请用「生成刀路 & G 代码」。"));
+        QMessageBox::warning(this, QStringLiteral("没有工序"),
+                             QStringLiteral("工序列表是空的。\n\n请用「+ 添加」加入至少一道工序。"));
         return;
     }
 
     // The same safety gate the single-operation path uses: a clearance plane below
-    // the part must not reach a machine, and a multi-tool program is even less
-    // readable at a glance, so it gets the same treatment.
+    // the part must not reach a machine, and a multi-tool program is even less readable
+    // at a glance, so it gets the same treatment.
     {
         ParamCheckInput gateInput;
         gateInput.tool     = currentTool();
@@ -1747,132 +1906,88 @@ void MainWindow::onBuildProgram()
         }
     }
 
-    const Tool mill  = currentTool();
-    const Tool drill = [this]()
-    {
-        Tool t;
-        t.number   = m_drillNumber ? m_drillNumber->value() : 1;
-        t.diameter = m_drillDiameter ? m_drillDiameter->value() : 3.5;
-        return t;
-    }();
-
-    // A drill and an end mill are different tools, so they need different numbers.
-    // Sharing a number silently emits a program that runs the Ø3.5 drill along the
-    // pocket path - the machine loads one tool and does both jobs with it.
-    if (drill.number == mill.number)
-    {
-        QMessageBox::warning(
-            this, QStringLiteral("刀具号冲突"),
-            QStringLiteral("钻孔和铣削使用了同一个刀具号 T%1。\n\n"
-                           "钻孔是 Ø%2 钻头，铣削是 Ø%3 铣刀——两把不同的刀，\n"
-                           "必须使用不同的刀具号，否则程序不会换刀。\n\n"
-                           "请修改「钻头 T」或「刀具」组里的刀具号。")
-                .arg(drill.number)
-                .arg(drill.diameter, 0, 'f', 2)
-                .arg(mill.diameter, 0, 'f', 2));
-        return;
-    }
-
-    const MachiningParams params = currentParams();
-
-    // ---- operation 1: drilling ----
-    Operation opDrill;
-    opDrill.type           = OperationType::Drill;
-    opDrill.tool           = drill;
-    // Drilling has its own speed and feed, independent of the milling values.
-    opDrill.spindleSpeed   = m_drillSpeed ? m_drillSpeed->value() : 3000.0;
-    opDrill.feedRate       = m_drillFeed ? m_drillFeed->value() : 100.0;
-    opDrill.safeZ          = params.safeZ;
-    opDrill.stockTopZ      = params.stockTopZ;
-    opDrill.retractZ       = 2.0;   // offset above the stock top
-    opDrill.throughOverTravel = 2.0;
-
-    // ---- operation 2: milling ----
-    const int strategyId = m_strategy ? m_strategy->currentData().toInt() : 0;
-
-    Operation opMill;
-    opMill.type             = (strategyId == 1) ? OperationType::Pocket
-                                                : OperationType::Contour;
-    opMill.tool             = mill;
-    opMill.spindleSpeed     = params.spindleSpeed;
-    opMill.feedRate         = params.feedRate;
-    opMill.plungeFeed       = params.plungeFeed;
-    opMill.safeZ            = params.safeZ;
-    opMill.stockTopZ        = params.stockTopZ;
-    opMill.finalZ           = params.finalZ;
-    opMill.cutDepth         = params.cutDepth;
-    opMill.stepOverRatio    = m_stepOver ? (m_stepOver->value() / 100.0) : 0.7;
-    opMill.radialAllowance  = params.radialAllowance;
-    opMill.climbMilling     = params.climbMilling;
-    opMill.useArcs          = params.useArcs;
-    opMill.continuousPocket = params.continuousPocket;
-    opMill.avoidHoles       = m_pocketAvoidHoles && m_pocketAvoidHoles->isChecked();
-
-    // Drilling first: an open hole lets the mill run straight through instead of
-    // orbiting it, and the drill does not have to start in an already-cleared void.
+    // ---- validate the list itself ----
     //
-    // Corner cleaning, when enabled, runs last: it removes what the pocket pass could
-    // not reach, so it must come after that pass and before the program ends.
-    std::vector<Operation> ops{opDrill, opMill};
-
-    if (m_cleanBox && m_cleanBox->isChecked())
+    // These are the mistakes that produce a program which looks fine and machines
+    // wrongly, so they are refused here rather than left to the operator to notice.
     {
-        if (strategyId != 1)
+        // Tool numbers must be unique per tool: two operations sharing a number get no
+        // tool change between them, so the second one runs with the first one's cutter.
+        for (std::size_t i = 0; i < m_operations.size(); ++i)
         {
-            QMessageBox::warning(
-                this, QStringLiteral("清角需要挖腔"),
-                QStringLiteral("清角工序只对挖腔有意义。\n\n"
-                               "当前方式是「%1」，没有可清理的内拐角。\n"
-                               "请把「方式」改成挖腔，或取消勾选「清角」。")
-                    .arg(m_strategy ? m_strategy->currentText() : QString()));
-            return;
+            for (std::size_t j = i + 1; j < m_operations.size(); ++j)
+            {
+                const OperationItem& a = m_operations[i];
+                const OperationItem& b = m_operations[j];
+
+                if (a.toolNumber == b.toolNumber &&
+                    std::fabs(a.diameter - b.diameter) > 1e-6)
+                {
+                    QMessageBox::warning(
+                        this, QStringLiteral("刀具号冲突"),
+                        QStringLiteral("第 %1 道和第 %2 道工序都用了 T%3，但直径不同"
+                                       "（Ø%4 和 Ø%5）。\n\n"
+                                       "同一个刀具号只能对应一把刀，否则中间不会换刀。\n"
+                                       "请给其中一道改成别的刀具号。")
+                            .arg(static_cast<int>(i) + 1)
+                            .arg(static_cast<int>(j) + 1)
+                            .arg(a.toolNumber)
+                            .arg(a.diameter, 0, 'f', 2)
+                            .arg(b.diameter, 0, 'f', 2));
+                    return;
+                }
+            }
         }
 
-        Tool clean;
-        clean.number   = m_cleanToolNumber->value();
-        clean.diameter = m_cleanDiameter->value();
-
-        // A corner tool that is not smaller than the roughing tool cannot reach any
-        // corner the big tool missed - the whole point is the radius difference.
-        if (clean.diameter >= mill.diameter)
+        // A corner pass needs a pocket before it, and a smaller cutter than that pocket.
+        for (std::size_t i = 0; i < m_operations.size(); ++i)
         {
-            QMessageBox::warning(
-                this, QStringLiteral("清角刀太大"),
-                QStringLiteral("清角刀 Ø%1 不小于挖腔刀 Ø%2。\n\n"
-                               "清角靠的是更小的半径才能进拐角，刀具必须明显更小。\n"
-                               "建议 Ø%2 的一半左右。")
-                    .arg(clean.diameter, 0, 'f', 2)
-                    .arg(mill.diameter, 0, 'f', 2));
-            return;
+            if (m_operations[i].type != OperationType::CornerClean)
+                continue;
+
+            int pocketAt = -1;
+            for (int k = static_cast<int>(i) - 1; k >= 0; --k)
+            {
+                if (m_operations[static_cast<std::size_t>(k)].type == OperationType::Pocket)
+                {
+                    pocketAt = k;
+                    break;
+                }
+            }
+
+            if (pocketAt < 0)
+            {
+                QMessageBox::warning(
+                    this, QStringLiteral("清角位置不对"),
+                    QStringLiteral("第 %1 道是清角，但前面没有挖腔工序。\n\n"
+                                   "清角是清挖腔留下的拐角残料，必须先有挖腔。")
+                        .arg(static_cast<int>(i) + 1));
+                return;
+            }
+
+            if (m_operations[i].diameter >=
+                m_operations[static_cast<std::size_t>(pocketAt)].diameter)
+            {
+                QMessageBox::warning(
+                    this, QStringLiteral("清角刀太大"),
+                    QStringLiteral("第 %1 道清角刀 Ø%2 不小于第 %3 道挖腔刀 Ø%4。\n\n"
+                                   "清角靠的是更小的半径才能进拐角，刀具必须明显更小。")
+                        .arg(static_cast<int>(i) + 1)
+                        .arg(m_operations[i].diameter, 0, 'f', 2)
+                        .arg(pocketAt + 1)
+                        .arg(m_operations[static_cast<std::size_t>(pocketAt)].diameter,
+                             0, 'f', 2));
+                return;
+            }
         }
-
-        if (clean.number == mill.number || clean.number == drill.number)
-        {
-            QMessageBox::warning(
-                this, QStringLiteral("刀具号冲突"),
-                QStringLiteral("清角刀 T%1 与钻孔或铣削用了同一个刀具号。\n\n"
-                               "三道工序是三把不同的刀，必须各自使用不同的刀具号。")
-                    .arg(clean.number));
-            return;
-        }
-
-        Operation opClean;
-        opClean.type            = OperationType::CornerClean;
-        opClean.tool            = clean;
-        opClean.spindleSpeed    = m_cleanSpeed ? m_cleanSpeed->value() : 9000.0;
-        opClean.feedRate        = m_cleanFeed ? m_cleanFeed->value() : 150.0;
-        opClean.plungeFeed      = opClean.feedRate * 0.4;
-        opClean.safeZ           = params.safeZ;
-        opClean.stockTopZ       = params.stockTopZ;
-        opClean.finalZ          = params.finalZ;
-        opClean.cutDepth        = params.cutDepth;
-        opClean.stepOverRatio   = 0.5;
-        opClean.climbMilling    = params.climbMilling;
-        opClean.useArcs         = params.useArcs;
-        opClean.continuousPocket = true;
-
-        ops.push_back(opClean);
     }
+
+    // ---- assemble ----
+    std::vector<Operation> ops;
+    ops.reserve(m_operations.size());
+
+    for (const OperationItem& item : m_operations)
+        ops.push_back(item.toOperation());
 
     ProgramOptions po;
     po.useG54    = m_useG54 ? m_useG54->isChecked() : true;
@@ -1884,7 +1999,7 @@ void MainWindow::onBuildProgram()
     {
         m_gcode->clear();
         m_summary->setText(QStringLiteral("<span style='color:#c0392b;'>"
-                                          "完整程序生成失败：%1</span>")
+                                          "程序生成失败：%1</span>")
                                .arg(utf8ToQString(r.error)));
         QMessageBox::warning(this, QStringLiteral("生成失败"),
                              utf8ToQString(r.error));
@@ -1895,6 +2010,7 @@ void MainWindow::onBuildProgram()
     m_preview->setAnnotatedToolpath(r.preview);
     loadPlayback(r.preview);
 
+    // ---- summary ----
     QString summary;
     summary += QStringLiteral("完整程序：%1 道工序，%2 行")
                    .arg(r.steps.size())
@@ -1911,32 +2027,8 @@ void MainWindow::onBuildProgram()
     summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
                               "一个文件包含换刀，按顺序运行即可</span>");
 
-    // Say plainly whether the corner pass made it in. Its group box can be ticked while
-    // the button pressed was "生成刀路 & G 代码", which does not build a program at all -
-    // and that was indistinguishable from a clearing pass that silently produced nothing.
-    const bool cleanRequested = m_cleanBox && m_cleanBox->isChecked();
-    bool cleanPresent = false;
-    for (const ProgramResult::Step& s : r.steps)
-    {
-        if (s.label.find("清角") != std::string::npos)
-            cleanPresent = true;
-    }
-
-    if (cleanRequested && !cleanPresent)
-    {
-        summary += QStringLiteral("<br><span style='color:#c0392b;'>"
-                                  "⚠ 已勾选「清角」，但这道程序里没有清角工序</span>");
-    }
-    else if (cleanRequested)
-    {
-        summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
-                                  "清角已包含（T%1 Ø%2）</span>")
-                       .arg(m_cleanToolNumber ? m_cleanToolNumber->value() : 0)
-                       .arg(m_cleanDiameter ? m_cleanDiameter->value() : 0.0, 0, 'f', 2);
-    }
-
     m_summary->setText(summary);
-    statusBar()->showMessage(QStringLiteral("完整程序已生成 - %1 道工序，%2 行")
+    statusBar()->showMessage(QStringLiteral("程序已生成 - %1 道工序，%2 行")
                                  .arg(r.steps.size())
                                  .arg(r.lineCount));
 }

@@ -53,6 +53,7 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/gcode/ParamCheck.cpp
     ${PROJECT_ROOT}/src/gcode/Program.cpp
     ${PROJECT_ROOT}/src/app/PresetStore.cpp
+    ${PROJECT_ROOT}/src/app/OperationItem.cpp
 )
 
 set(CORE_DEFINITIONS "")
@@ -168,6 +169,12 @@ cam_setup_target(corner_clean_real)
 add_executable(program_three_test program_three_test.cpp ${CORE_SOURCES})
 cam_setup_target(program_three_test)
 
+# ---------------------------------------------------------------------------
+# 14. Editable operation list: defaults, conversion, order
+# ---------------------------------------------------------------------------
+add_executable(operation_list_test operation_list_test.cpp ${CORE_SOURCES})
+cam_setup_target(operation_list_test)
+
 # Informational dump of concentric offsets (always exit 0).
 add_executable(offset_debug offset_debug.cpp ${CORE_SOURCES})
 cam_setup_target(offset_debug)
@@ -204,3 +211,4 @@ add_test(NAME corner_clean_test COMMAND corner_clean_test)
 add_test(NAME pocket_path_test COMMAND pocket_path_test)
 add_test(NAME corner_clean_real COMMAND corner_clean_real)
 add_test(NAME program_three_test COMMAND program_three_test)
+add_test(NAME operation_list_test COMMAND operation_list_test)
