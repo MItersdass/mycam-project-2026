@@ -20,6 +20,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QShortcut>
+#include <QTextDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
@@ -771,11 +773,93 @@ void MainWindow::buildUi()
     m_view3dBtn = nullptr;
 
     // ---- right: G-code ----
-    m_gcode = new QPlainTextEdit(this);
+    //
+    // Wrapped in a container with a find bar. QPlainTextEdit has no built-in search, and
+    // a read-only code pane without Ctrl+F is close to unusable: locating the start of one
+    // operation in a four-thousand-line file meant scrolling.
+    auto* gcodeBox = new QWidget(this);
+    {
+        auto* gv = new QVBoxLayout(gcodeBox);
+        gv->setContentsMargins(0, 0, 0, 0);
+        gv->setSpacing(0);
+
+        // ---- find bar (hidden until Ctrl+F) ----
+        m_findBar = new QWidget(gcodeBox);
+        {
+            auto* fh = new QHBoxLayout(m_findBar);
+            fh->setContentsMargins(4, 2, 4, 2);
+            fh->setSpacing(4);
+
+            auto* label = new QLabel(QStringLiteral("查找"), m_findBar);
+
+            m_findEdit = new QLineEdit(m_findBar);
+            m_findEdit->setPlaceholderText(QStringLiteral("输入要查找的内容，回车跳到下一个"));
+            m_findEdit->setClearButtonEnabled(true);
+
+            m_findNextBtn = new QToolButton(m_findBar);
+            m_findNextBtn->setText(QStringLiteral("↓"));
+            m_findNextBtn->setToolTip(QStringLiteral("下一个 (Enter)"));
+
+            m_findPrevBtn = new QToolButton(m_findBar);
+            m_findPrevBtn->setText(QStringLiteral("↑"));
+            m_findPrevBtn->setToolTip(QStringLiteral("上一个 (Shift+Enter)"));
+
+            m_findCloseBtn = new QToolButton(m_findBar);
+            m_findCloseBtn->setText(QStringLiteral("×"));
+            m_findCloseBtn->setToolTip(QStringLiteral("关闭 (Esc)"));
+
+            m_findInfo = new QLabel(m_findBar);
+            m_findInfo->setMinimumWidth(80);
+            m_findInfo->setStyleSheet(QStringLiteral("color:#c0392b; font-size:11px;"));
+
+            fh->addWidget(label);
+            fh->addWidget(m_findEdit, 1);
+            fh->addWidget(m_findPrevBtn);
+            fh->addWidget(m_findNextBtn);
+            fh->addWidget(m_findCloseBtn);
+            fh->addWidget(m_findInfo);
+        }
+        m_findBar->setVisible(false);
+        gv->addWidget(m_findBar);
+
+        m_gcode = new QPlainTextEdit(gcodeBox);
+        gv->addWidget(m_gcode, 1);
+
+        connect(m_findEdit, &QLineEdit::textChanged, this, [this](const QString& t)
+        {
+            if (!t.isEmpty())
+                findInGCode(t);
+        });
+        connect(m_findEdit, &QLineEdit::returnPressed, this,
+                [this]() { findInGCode(m_findEdit->text(), true); });
+        connect(m_findNextBtn, &QToolButton::clicked, this,
+                [this]() { findInGCode(m_findEdit->text(), true); });
+        connect(m_findPrevBtn, &QToolButton::clicked, this,
+                [this]() { findInGCode(m_findEdit->text(), false); });
+        connect(m_findCloseBtn, &QToolButton::clicked, this,
+                [this]() { m_findBar->setVisible(false); m_gcode->setFocus(); });
+    }
+
     m_gcode->setReadOnly(true);
     m_gcode->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_gcode->setMinimumWidth(260);
     m_gcode->setPlaceholderText(QStringLiteral("点击「生成刀路 && G 代码」后在这里显示"));
+
+    // Ctrl+F opens the find bar, Escape closes it.
+    auto* findShortcut = new QShortcut(QKeySequence::Find, m_gcode);
+    connect(findShortcut, &QShortcut::activated, this, [this]()
+    {
+        m_findBar->setVisible(true);
+        m_findEdit->setFocus();
+        m_findEdit->selectAll();
+    });
+
+    auto* escShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_findBar);
+    connect(escShortcut, &QShortcut::activated, this, [this]()
+    {
+        m_findBar->setVisible(false);
+        m_gcode->setFocus();
+    });
 
     QFont mono(QStringLiteral("Consolas"));
     mono.setStyleHint(QFont::Monospace);
@@ -791,7 +875,7 @@ void MainWindow::buildUi()
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->addWidget(paramScroll);
     splitter->addWidget(viewColumn);
-    splitter->addWidget(m_gcode);
+    splitter->addWidget(gcodeBox);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
     splitter->setStretchFactor(2, 1);
@@ -1322,6 +1406,77 @@ void MainWindow::resizeEvent(QResizeEvent* event)
         dock3DWindow();
         m_dock3dUpdate = false;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Find in the G-code pane
+// ---------------------------------------------------------------------------
+void MainWindow::findInGCode(const QString& text, bool forward)
+{
+    if (!m_gcode || !m_findInfo)
+        return;
+
+    if (text.isEmpty())
+    {
+        m_findInfo->clear();
+        m_gcode->setExtraSelections({});
+        return;
+    }
+
+    const QTextDocument::FindFlags flags =
+        forward ? QTextDocument::FindFlags{} : QTextDocument::FindBackward;
+
+    // Start from the current selection so repeated presses advance, but never from inside
+    // the match just found.
+    QTextCursor start = m_gcode->textCursor();
+
+    if (start.hasSelection())
+    {
+        if (forward)
+            start.setPosition(start.selectionEnd());
+        else
+            start.setPosition(start.selectionStart());
+    }
+
+    QTextCursor hit = m_gcode->document()->find(text, start, flags);
+
+    if (hit.isNull())
+    {
+        // Wrap around: search from the top (or the bottom, going backwards).
+        QTextCursor edge = m_gcode->document()->find(
+            text, forward ? 0 : m_gcode->document()->characterCount(),
+            flags | QTextDocument::FindFlags{});
+
+        hit = edge;
+    }
+
+    if (hit.isNull())
+    {
+        m_findInfo->setText(QStringLiteral("未找到"));
+        m_findInfo->setStyleSheet(QStringLiteral("color:#c0392b; font-size:11px;"));
+        m_gcode->setExtraSelections({});
+        return;
+    }
+
+    m_gcode->setTextCursor(hit);
+    m_gcode->ensureCursorVisible();
+
+    // Count the total number of hits and report the position of this one, so the user
+    // knows whether they are on the first of twelve or the last of one.
+    int total = 0;
+    int index = 0;
+
+    QTextCursor scan = m_gcode->document()->find(text, 0);
+    while (!scan.isNull())
+    {
+        ++total;
+        if (scan.selectionStart() <= hit.selectionStart())
+            ++index;
+        scan = m_gcode->document()->find(text, scan.selectionEnd());
+    }
+
+    m_findInfo->setText(QStringLiteral("%1 / %2").arg(index).arg(total));
+    m_findInfo->setStyleSheet(QStringLiteral("color:#555c66; font-size:11px;"));
 }
 
 // ---------------------------------------------------------------------------

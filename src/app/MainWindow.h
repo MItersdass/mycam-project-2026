@@ -26,6 +26,8 @@ class QSpinBox;
 class QCheckBox;
 class QPlainTextEdit;
 class QLabel;
+class QLineEdit;
+class QShortcut;
 class QSlider;
 class QToolButton;
 class QTimer;
@@ -120,6 +122,10 @@ private:
     // when it opens and whenever the main window moves or resizes while docked.
     void dock3DWindow();
 
+    // Jumps to the next (or previous) occurrence of 	ext in the G-code pane and shows
+    // which hit it is. Wraps around at the ends.
+    void findInGCode(const QString& text, bool forward = true);
+
     // ---- playback ----
     //
     // Loads the current annotated path into the playback engine. Called after every successful generation so the strip always simulates what is on screen.
@@ -208,6 +214,14 @@ private:
     QSpinBox*       m_cleanSpeed      = nullptr;
     QDoubleSpinBox* m_cleanFeed       = nullptr;
     QLabel*         m_cleanInfo       = nullptr;
+
+    // G-code find bar.
+    QWidget*        m_findBar      = nullptr;
+    QLineEdit*      m_findEdit     = nullptr;
+    QToolButton*    m_findNextBtn  = nullptr;
+    QToolButton*    m_findPrevBtn  = nullptr;
+    QToolButton*    m_findCloseBtn = nullptr;
+    QLabel*         m_findInfo     = nullptr;
     QLabel*         m_summary  = nullptr;
     QLabel*         m_contourLabel = nullptr;
     QLabel*         m_validationLabel = nullptr;
