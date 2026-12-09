@@ -21,7 +21,6 @@
 // Only compiled when OpenCASCADE is available.
 
 #include <QWidget>
-#include <QImage>
 
 #include <memory>
 #include <vector>
@@ -100,34 +99,6 @@ private:
     // Creates the OCCT viewer/view and binds them to this window. Idempotent.
     void ensureInitialized();
     void redraw();
-
-    // Rasterises the current view into m_frame. This widget has no native window for
-    // OCCT to draw into, so every redraw produces an image that paintEvent() blits.
-    void renderToImage();
-
-    // Last rendered frame, at device pixel resolution.
-    QImage m_frame;
-
-    // Re-entry guard for redraw(): ToPixMap() drives its own Redraw, and a nested call
-    // can leave the off-screen buffer incomplete.
-    bool m_rendering = false;
-
-    // Render statistics, so a persistent failure is diagnosable instead of just
-    // appearing as a black view.
-    int m_renderFailures  = 0;
-    int m_renderSuccesses = 0;
-
-    // Coalesces the burst of resize events Qt sends during a layout pass into one
-    // deferred render.
-    bool m_refreshPending = false;
-
-    // STEP file last loaded, so resetContext() can restore it after a rebuild.
-    QString m_pendingStep;
-
-    // Tears the OCCT stack down and rebuilds it on the next event loop turn. Used when
-    // rendering fails repeatedly, which means the context is wedged rather than the
-    // single call having missed.
-    void resetContext();
 
     struct Impl;
     std::unique_ptr<Impl> m_impl;
