@@ -48,6 +48,14 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
+    // Watches the 3D window so moving it by hand stops the docking. Also keeps the
+    // docked window beside this one as it is moved or resized.
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+protected:
+    void moveEvent(QMoveEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+
 private slots:
     void onGenerate();
     void onLoadContour();
@@ -106,6 +114,10 @@ private:
 
     // Opens (creating on first use) the separate 3D window.
     void show3DWindow();
+
+    // Places the 3D window beside the main one, on whichever side has room. Called
+    // when it opens and whenever the main window moves or resizes while docked.
+    void dock3DWindow();
 
     // ---- playback ----
     //
@@ -193,6 +205,11 @@ private:
 
     // The 3D view lives in its own top-level window; see show3DWindow().
     QWidget*        m_view3dWindow = nullptr;
+
+    // Docking state: true while the 3D window should follow the main one. Cleared when
+    // the user moves the window by hand, re-armed when it is closed.
+    bool            m_dock3d       = true;
+    bool            m_dock3dUpdate = false;   // set while the move is ours, not the user's
     QToolButton*    m_view3dBtn    = nullptr;
     QString         m_loadedInto3D;   // STEP already loaded into the 3D window
 

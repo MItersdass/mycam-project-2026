@@ -3,6 +3,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QScreen>
+#include <QMoveEvent>
+#include <QResizeEvent>
+#include <algorithm>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -993,8 +997,16 @@ void MainWindow::show3DWindow()
         // 2D-only session never needs it.
         auto* win = new QWidget(nullptr, Qt::Window);
         win->setWindowTitle(QStringLiteral("MyCAM - 3D 视图"));
-        win->resize(900, 700);
         win->setAttribute(Qt::WA_DeleteOnClose, false);
+
+        // Follow the main window until the user moves this one by hand.
+        //
+        // The point of a separate 3D window is to compare it against the 2D view, and
+        // that only works if they stay side by side: a floating window that the main
+        // window creeps under while it is being dragged or resized defeats the purpose.
+        m_dock3d = true;
+        m_view3dWindow = win;
+        win->installEventFilter(this);
 
         auto* lay = new QVBoxLayout(win);
         lay->setContentsMargins(0, 0, 0, 0);
@@ -1090,6 +1102,12 @@ void MainWindow::show3DWindow()
     }
 
     m_view3dWindow->show();
+
+    // Place it next to the main window on first show, otherwise keep whatever position
+    // the user chose.
+    if (m_dock3d)
+        dock3DWindow();
+
     m_view3dWindow->raise();
     m_view3dWindow->activateWindow();
 
@@ -1120,6 +1138,115 @@ void MainWindow::show3DWindow()
     QMessageBox::information(this, QStringLiteral("3D 视图"),
                              QStringLiteral("本次构建未启用 OpenCASCADE。"));
 #endif
+}
+
+// ---------------------------------------------------------------------------
+// Docking the 3D window beside the main one
+// ---------------------------------------------------------------------------
+void MainWindow::dock3DWindow()
+{
+    if (!m_view3dWindow || !m_dock3d)
+        return;
+
+    QScreen* screen = this->screen();
+    if (!screen)
+        return;
+
+    const QRect avail = screen->availableGeometry();
+    const QRect mainRect = frameGeometry();
+
+    // Preferred size: as tall as the main window, about as wide as the main window is
+    // tall (a square-ish view reads well for 3D).
+    int w = std::min(900, std::max(420, mainRect.height()));
+    int h = mainRect.height();
+
+    // Right side first.
+    int x = mainRect.right() + 1;
+    int y = mainRect.top();
+
+    if (x + w > avail.right())
+    {
+        // Not enough room on the right: try the left.
+        x = mainRect.left() - w;
+
+        if (x < avail.left())
+        {
+            // Still not enough: put it below, sharing the width.
+            x = mainRect.left();
+            y = mainRect.bottom() + 1;
+            w = mainRect.width();
+
+            if (y + h > avail.bottom())
+            {
+                // Nowhere free: overlap the right edge of the screen rather than
+                // dropping the window off it entirely.
+                y = avail.top();
+                h = avail.height();
+            }
+        }
+    }
+
+    // Clamp into the available area so the title bar is always reachable.
+    w = std::min(w, avail.width());
+    h = std::min(h, avail.height());
+    x = std::clamp(x, avail.left(), std::max(avail.left(), avail.right() - w + 1));
+    y = std::clamp(y, avail.top(), std::max(avail.top(), avail.bottom() - h + 1));
+
+    m_view3dWindow->setGeometry(x, y, w, h);
+}
+
+// ---------------------------------------------------------------------------
+// View page guard / window dock tracking
+// ---------------------------------------------------------------------------
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    // The 3D window stopped being docked once the user moves or resizes it themselves:
+    // continuing to chase the main window after that would fight the user.
+    if (m_view3dWindow && watched == m_view3dWindow)
+    {
+        switch (event->type())
+        {
+        case QEvent::Move:
+        case QEvent::Resize:
+            if (!m_dock3dUpdate)
+                m_dock3d = false;
+            break;
+        case QEvent::Close:
+            m_dock3d = true;   // re-dock the next time it is opened
+            break;
+        default:
+            break;
+        }
+    }
+
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::moveEvent(QMoveEvent* event)
+{
+    QMainWindow::moveEvent(event);
+
+    if (m_dock3d && m_view3dWindow && m_view3dWindow->isVisible() &&
+        m_view3dWindow->isActiveWindow() == false)
+    {
+        // Follow the main window while docked. The flag tells the filter that this
+        // move was ours, not the user's.
+        m_dock3dUpdate = true;
+        dock3DWindow();
+        m_dock3dUpdate = false;
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+
+    if (m_dock3d && m_view3dWindow && m_view3dWindow->isVisible())
+    {
+        m_dock3dUpdate = true;
+        dock3DWindow();
+        m_dock3dUpdate = false;
+    }
 }
 
 // ---------------------------------------------------------------------------
