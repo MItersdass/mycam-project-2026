@@ -118,6 +118,49 @@ bool OcctViewer::isReady() const
 }
 
 // ---------------------------------------------------------------------------
+// Context recovery
+// ---------------------------------------------------------------------------
+void OcctViewer::resetContext()
+{
+    // Tear the whole OCCT stack down. The next ensureInitialized() rebuilds it and the
+    // model is reloaded from m_pendingStep, so the user sees the view come back rather
+    // than a dead pane.
+    m_renderFailures = 0;
+
+    m_impl->toolBody.Nullify();
+    m_impl->traversedPath.Nullify();
+    m_impl->toolpathCut.Nullify();
+    m_impl->toolpathRapid.Nullify();
+    m_impl->modelShape.Nullify();
+
+    if (!m_impl->context.IsNull())
+        m_impl->context->RemoveAll(Standard_False);
+
+    m_impl->context.Nullify();
+    m_impl->view.Nullify();
+    m_impl->viewer.Nullify();
+    m_impl->window.Nullify();
+    m_impl->initialized = false;
+
+    m_syncedWidth  = -1;
+    m_syncedHeight = -1;
+    m_toolVisible  = false;
+
+    // Schedule a rebuild rather than doing it here: this runs from inside a render
+    // attempt, and re-creating the driver mid-call would recurse.
+    QTimer::singleShot(0, this, [this]()
+    {
+        ensureInitialized();
+        if (m_impl->initialized)
+        {
+            if (!m_pendingStep.isEmpty())
+                loadStep(m_pendingStep);
+            redraw();
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Off-screen rendering
 // ---------------------------------------------------------------------------
 void OcctViewer::renderToImage()
@@ -144,23 +187,44 @@ void OcctViewer::renderToImage()
     // black widget if there had never been a good one. Retrying once covers the
     // transient case, and the failure is counted so a persistent problem is visible
     // rather than silent.
-    bool ok = m_impl->view->ToPixMap(pix, pw, ph);
+    //
+    // theToAdjustAspect is FALSE on purpose. With the default (true) every call
+    // overrides the view's aspect ratio with the requested pixel ratio, so consecutive
+    // frames with slightly different target sizes fight over the projection - and a
+    // frame rendered while the ratio is in transition comes out empty, which is the
+    // intermittent black view. The window is already kept in step with the widget in
+    // redraw(), so the ratio is correct without being re-imposed here.
+    bool ok = m_impl->view->ToPixMap(pix, pw, ph,
+                                     Graphic3d_BT_RGB,   // colour buffer
+                                     false);             // do not adjust the aspect
 
     if (!ok)
     {
         m_impl->view->MustBeResized();
-        ok = m_impl->view->ToPixMap(pix, pw, ph);
+        ok = m_impl->view->ToPixMap(pix, pw, ph, Graphic3d_BT_RGB, false);
     }
 
     if (!ok)
     {
         ++m_renderFailures;
+
+        // A run of failures means the context itself is in a bad state, not that this
+        // one call happened to miss. Tearing it down forces the next redraw to
+        // re-create the driver and view from scratch, which recovers instead of
+        // leaving the user with a permanently black pane.
+        if (m_renderFailures >= 8)
+            resetContext();
+
         return;
     }
 
     if (pix.SizeX() == 0 || pix.SizeY() == 0 || pix.Data() == nullptr)
     {
         ++m_renderFailures;
+
+        if (m_renderFailures >= 8)
+            resetContext();
+
         return;
     }
 
@@ -403,6 +467,9 @@ void OcctViewer::resizeEvent(QResizeEvent* event)
 // ---------------------------------------------------------------------------
 QString OcctViewer::loadStep(const QString& filePath)
 {
+    // Remember the file: resetContext() reloads it after rebuilding the OCCT stack.
+    m_pendingStep = filePath;
+
     ensureInitialized();
     if (!m_impl->initialized)
         return QStringLiteral("3D 视图尚未初始化（窗口尺寸为 0）");

@@ -121,6 +121,14 @@ private:
     // deferred render.
     bool m_refreshPending = false;
 
+    // STEP file last loaded, so resetContext() can restore it after a rebuild.
+    QString m_pendingStep;
+
+    // Tears the OCCT stack down and rebuilds it on the next event loop turn. Used when
+    // rendering fails repeatedly, which means the context is wedged rather than the
+    // single call having missed.
+    void resetContext();
+
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 
