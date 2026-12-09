@@ -132,6 +132,25 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
         step.index = static_cast<int>(i);
         step.label = op.label();
 
+        // ---- skip what has nothing to do ----
+        //
+        // A drilling operation on a model with no holes has no work to perform. Failing
+        // the whole program over it meant the user could not mill a part just because
+        // they had not drawn the holes yet - the drill row was still in the list from
+        // last time.
+        //
+        // Skipped BEFORE the tool change: loading a drill and starting its spindle only
+        // to do nothing is worse than not doing it at all, and on a machine it leaves the
+        // wrong tool in the spindle for the next operation to discover.
+        if (op.type == OperationType::Drill && holes.empty())
+        {
+            step.ok        = true;
+            step.skipped   = true;
+            step.skipReason = "模型中没有孔，跳过钻孔";
+            res.steps.push_back(step);
+            continue;
+        }
+
         // ---- tool change ----
         //
         // Only when the tool actually changes. Re-issuing M06 for the tool already

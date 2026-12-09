@@ -225,6 +225,10 @@ private:
 
     std::vector<OperationItem> m_operations;
 
+    // True while the panes hold a program built from the operation list, so automatic
+    // regeneration does not replace it with a single-operation toolpath.
+    bool m_gcodeMultiOperation = false;
+
     // Rebuilds the list widget from m_operations.
     void refreshOperationList();
     // Copies the selected row's fields into the editor controls.

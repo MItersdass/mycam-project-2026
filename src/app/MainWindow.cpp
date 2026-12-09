@@ -1,4 +1,4 @@
-﻿#include "app/MainWindow.h"
+#include "app/MainWindow.h"
 
 #include <QAction>
 #include <QApplication>
@@ -1073,7 +1073,27 @@ void MainWindow::onAutoRegenerate()
 {
     if (m_contour.size() < 3)
         return;
-    regenerate(false);
+
+    // Do not silently overwrite a multi-operation program.
+    //
+    // Once the user has pressed "按工序列表生成程序", the preview and the G-code pane
+    // hold that program. Auto-regenerating on a parameter change replaced them with a
+    // single-operation toolpath, while the summary underneath still described the
+    // four-operation program - so the pane and the summary disagreed about what was on
+    // screen. Instead, note that the program is stale and let the user rebuild it.
+    if (!m_gcodeMultiOperation)
+    {
+        regenerate(false);
+        return;
+    }
+
+    if (m_summary)
+    {
+        m_summary->setText(
+            m_summary->text() +
+            QStringLiteral("<br><span style='color:#c0392b;'>"
+                           "⚠ 参数已修改，请重新点「按工序列表生成程序」</span>"));
+    }
 }
 
 void MainWindow::buildMenu()
@@ -1881,6 +1901,20 @@ void MainWindow::onBuildProgram()
         return;
     }
 
+    // A model is required for every operation type: the contour comes from the STEP
+    // outline, the holes from its cylinders. Without one the program could only ever be
+    // a rectangle cut in mid-air, and the failure it produced - "模型中没有可钻孔的圆柱孔"
+    // pointing at operation 1 - said nothing about the actual cause.
+    if (m_stepPath.isEmpty())
+    {
+        QMessageBox::warning(
+            this, QStringLiteral("还没有模型"),
+            QStringLiteral("当前没有导入 STEP 模型，用的是默认矩形轮廓。\n\n"
+                           "生成程序需要模型的轮廓和孔信息。\n"
+                           "请先用「文件 → 导入 STEP」打开一个零件。"));
+        return;
+    }
+
     // The same safety gate the single-operation path uses: a clearance plane below
     // the part must not reach a machine, and a multi-tool program is even less readable
     // at a glance, so it gets the same treatment.
@@ -2010,6 +2044,10 @@ void MainWindow::onBuildProgram()
     m_preview->setAnnotatedToolpath(r.preview);
     loadPlayback(r.preview);
 
+    // From here the panes hold a multi-operation program; auto-regeneration must not
+    // replace it behind the user's back.
+    m_gcodeMultiOperation = true;
+
     // ---- summary ----
     QString summary;
     summary += QStringLiteral("完整程序：%1 道工序，%2 行")
@@ -2018,10 +2056,19 @@ void MainWindow::onBuildProgram()
 
     for (const ProgramResult::Step& s : r.steps)
     {
+        // A skipped operation is not a failure - the program is valid, that operation
+        // simply had nothing to do. A tick would suggest it ran.
+        QString mark;
+        if (s.skipped)
+            mark = QStringLiteral("⏭ <span style='color:#b8860b;'>%1</span>")
+                       .arg(utf8ToQString(s.skipReason));
+        else
+            mark = s.ok ? QStringLiteral("✔") : QStringLiteral("✖");
+
         summary += QStringLiteral("<br>%1. %2 %3")
                        .arg(s.index + 1)
                        .arg(utf8ToQString(s.label))
-                       .arg(s.ok ? QStringLiteral("✔") : QStringLiteral("✖"));
+                       .arg(mark);
     }
 
     summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
@@ -2150,6 +2197,10 @@ void MainWindow::regenerateDrilling(bool reportErrors)
 // ---------------------------------------------------------------------------
 void MainWindow::regenerate(bool reportErrors)
 {
+    // A single-operation rebuild replaces whatever is in the panes, so the panes no longer
+    // hold a multi-operation program.
+    m_gcodeMultiOperation = false;
+
     if (m_contour.size() < 3)
     {
         m_preview->setContour(m_contour);

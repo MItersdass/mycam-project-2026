@@ -94,6 +94,13 @@ struct ProgramResult
         std::string label;
         bool        ok = false;
         std::string error;
+
+        // True when the operation had nothing to do and was left out of the program - a
+        // drill pass on a model with no holes, for example. Counts as success (the
+        // program is still valid) but is reported separately, so the summary does not
+        // suggest the drill actually ran.
+        bool        skipped = false;
+        std::string skipReason;
     };
     std::vector<Step> steps;
 
