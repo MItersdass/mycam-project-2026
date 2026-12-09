@@ -650,6 +650,150 @@ double clampStepOver(double ratio)
     return ratio;
 }
 
+// Builds the centre-cleanup passes for a pocket whose concentric loops have collapsed.
+//
+// Concentric loops stop as soon as the innermost one is shorter than twice the inset, so a
+// band down the middle of the pocket is never covered: the innermost loop sits one step
+// over from the edge, and the cutter only reaches its own radius beyond that. On a 100x60
+// pocket with a Ø6 cutter at 70 % step over that residual is about 5 % of the area - a rib
+// left standing in the middle of the part.
+//
+// Passes run along the LONG axis of the innermost loop and step across the short one, each
+// clipped to that loop, so no pass reaches outside the area the loops already cleared. Every
+// point of the band then lies within one tool radius of some pass.
+//
+// Shared by generatePocket() and generatePocketAvoiding(): the avoiding version used to
+// have no centre cleanup at all, which left the middle of every pocket uncut whenever a
+// hole forced the loops to stop early.
+//
+// Returns an empty vector when there is nothing to clean.
+std::vector<Contour> buildCentrePasses(const Contour& inner,
+                                       double         toolRadius,
+                                       double         stepOver)
+{
+    std::vector<Contour> passes;
+    if (inner.size() < 3)
+        return passes;
+
+    double minX = inner.front().x, maxX = inner.front().x;
+    double minY = inner.front().y, maxY = inner.front().y;
+    for (const Point2& p : inner)
+    {
+        minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+        minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
+    }
+
+    const double width  = maxX - minX;
+    const double height = maxY - minY;
+
+    if (std::min(width, height) <= 1e-6)
+        return passes;
+
+    const bool alongX = (width >= height);
+
+    const double lo    = alongX ? minY : minX;
+    const double hi    = alongX ? maxY : maxX;
+    const double lenLo = alongX ? minX : minY;
+    const double lenHi = alongX ? maxX : maxY;
+    const double r     = toolRadius;
+
+    // A pass covers 2r across and may sit at most r inside each edge.
+    const double usableLo = lo + r;
+    const double usableHi = hi - r;
+
+    std::vector<double> ats;
+
+    if (usableHi <= usableLo + 1e-9)
+    {
+        ats.push_back(0.5 * (lo + hi));
+    }
+    else
+    {
+        const double usable = usableHi - usableLo;
+        int count = static_cast<int>(std::floor(usable / std::max(stepOver, 1e-6))) + 1;
+        count = std::min(count, 2000);
+
+        for (int k = 0; k < count; ++k)
+            ats.push_back(usableLo + k * stepOver);
+
+        // Close the band rather than overshoot it: the last pass is pulled back to the far
+        // edge. Without this the final sliver between the last pass's reach and the far
+        // wall stayed uncut - on a 39.4x7.4 centre band with a Ø6 cutter, one pass covers
+        // 6 mm and leaves 1.4 mm, which showed up as a 47 mm^2 uncut patch right in the
+        // middle of the part.
+        if (!ats.empty() && ats.back() < usableHi - 1e-9)
+        {
+            // Add the far pass unless the previous one already reaches it.
+            if (usableHi - ats.back() > 1e-6)
+                ats.push_back(usableHi);
+        }
+    }
+
+    for (double at : ats)
+    {
+        // Clip the pass to the innermost loop: intersect the scan line with its edges.
+        double a = lenLo;
+        double b = lenHi;
+
+        bool   found = false;
+        double lo2 = lenLo, hi2 = lenHi;
+
+        for (std::size_t i = 0; i < inner.size(); ++i)
+        {
+            const Point2& p = inner[i];
+            const Point2& q = inner[(i + 1) % inner.size()];
+
+            const double across0 = alongX ? p.y : p.x;
+            const double across1 = alongX ? q.y : q.x;
+
+            if (at < std::min(across0, across1) - 1e-9 ||
+                at > std::max(across0, across1) + 1e-9)
+                continue;
+
+            const double along0 = alongX ? p.x : p.y;
+            const double along1 = alongX ? q.x : q.y;
+
+            if (std::fabs(across1 - across0) < 1e-9)
+            {
+                lo2 = std::min(lo2, std::min(along0, along1));
+                hi2 = std::max(hi2, std::max(along0, along1));
+                found = true;
+                continue;
+            }
+
+            const double t = (at - across0) / (across1 - across0);
+            const double v = along0 + t * (along1 - along0);
+            lo2 = std::min(lo2, v);
+            hi2 = std::max(hi2, v);
+            found = true;
+        }
+
+        if (found)
+        {
+            a = std::max(lenLo, lo2);
+            b = std::min(lenHi, hi2);
+        }
+
+        if (b - a <= 1e-9)
+            continue;
+
+        Contour pass;
+        if (alongX)
+        {
+            pass.push_back(Point2{a, at});
+            pass.push_back(Point2{b, at});
+        }
+        else
+        {
+            pass.push_back(Point2{at, a});
+            pass.push_back(Point2{at, b});
+        }
+        passes.push_back(pass);
+    }
+
+    return passes;
+}
+
 } // namespace
 
 int ContourToolpath::countPocketLoops(const Contour&         contour,
@@ -752,181 +896,17 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
 
     // ---- centre cleanup ----
     //
-    // Concentric loops stop when the offset collapses, which happens as soon as
-    // one side of the pocket is shorter than twice the inset. That leaves a band
-    // along the SHORT axis that no loop ever covers: the innermost loop sits one
-    // step over from the edge, and the cutter only reaches its own radius beyond
-    // that, so anything between remains uncut.
-    //
-    // Measured on a 100 x 60 pocket with a 6 mm tool at 70 % step over the residual
-    // is about 5 % of the area - a visible rib left standing in the middle of the
-    // part.
-    //
-    // A single pass along the centre line of the residual covers it: every point
-    // of the band is within one tool radius of that line. The centre line is the
-    // major axis of the innermost loop's bounding box.
+    // The concentric loops above stop as soon as the innermost one collapses, which
+    // leaves a band down the middle of the pocket uncut. buildCentrePasses() covers it;
+    // see the comment there for the geometry.
+    if (!loops.empty())
     {
-        const Contour& inner = loops.back();
-        if (inner.size() >= 3)
-        {
-            double minX = inner.front().x, maxX = inner.front().x;
-            double minY = inner.front().y, maxY = inner.front().y;
-            for (const Point2& p : inner)
-            {
-                minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
-                minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
-            }
-
-            const double width  = maxX - minX;
-            const double height = maxY - minY;
-
-            // The cutter reaches one radius to each side of a pass, so a pass at the very
-    // edge of the band would leave a radius-wide strip uncut outside it. The first
-    // pass therefore sits one radius IN from the edge, which puts its leading edge
-    // exactly on the band boundary, and further passes advance by the step over
-    // until the far edge is covered too.
-    const double thinAxis = std::min(width, height);
-            const double longAxis = std::max(width, height);
-
-            if (thinAxis > 1e-6 && longAxis > 1e-6)
-            {
-                // Passes run along the LONG axis, advancing across the SHORT one, and are
-                // clipped to the interior so they do not run outside the region the
-                // concentric loops already cleared.
-                //
-                // Running them along the long axis is what keeps the count down: covering
-                // the same area with passes laid the other way needs several times as many
-                // moves for no extra coverage.
-                const bool alongX = (width >= height);
-
-                // Across-range (the short axis) and the along-range it spans.
-                const double lo     = alongX ? minY : minX;
-                const double hi     = alongX ? maxY : maxX;
-                const double lenLo  = alongX ? minX : minY;
-                const double lenHi  = alongX ? maxX : maxY;
-                const double r      = tool.radius();
-
-                // A pass covers 2r across. It may sit at most r inside each edge, so the
-                // usable band is [lo + r, hi - r]; anything narrower than one pass is
-                // covered by a single pass down the middle.
-                const double usableLo = lo + r;
-                const double usableHi = hi - r;
-
-                std::vector<double> ats;
-                if (usableHi <= usableLo + 1e-9)
-                {
-                    ats.push_back(0.5 * (lo + hi));
-                }
-                else
-                {
-                    const double usable = usableHi - usableLo;
-                    int passes = static_cast<int>(std::floor(usable / std::max(stepOver, 1e-6))) + 1;
-
-                    // Never emit more than a sane number: a degenerate band must not
-                    // explode the program.
-                    passes = std::min(passes, 2000);
-
-                    for (int k = 0; k < passes; ++k)
-                        ats.push_back(usableLo + k * stepOver);
-
-                    // The final pass is pulled back to the far edge so the band is closed
-                    // rather than overshot.
-                    if (!ats.empty() && ats.back() < usableHi - 1e-9)
-                        ats.back() = usableHi;
-                }
-
-                for (double at : ats)
-                {
-                    // Clip the pass against the innermost loop: it must not run into the
-                    // wall or through a hole the loops go around. For a convex-ish band a
-                    // simple conservative trim to the loop's extent at this coordinate is
-                    // enough.
-                    double a = lenLo;
-                    double b = lenHi;
-
-                    if (alongX)
-                    {
-                        // Trim to the x-extent of the innermost loop at this y.
-                        bool found = false;
-                        double lx = lenLo, hx = lenHi;
-                        for (std::size_t i = 0; i < inner.size(); ++i)
-                        {
-                            const Point2& p = inner[i];
-                            const Point2& q = inner[(i + 1) % inner.size()];
-                            const double y0 = p.y, y1 = q.y;
-                            if ((at < std::min(y0, y1) - 1e-9) ||
-                                (at > std::max(y0, y1) + 1e-9))
-                                continue;
-                            if (std::fabs(y1 - y0) < 1e-9)
-                            {
-                                lx = std::min(lx, std::min(p.x, q.x));
-                                hx = std::max(hx, std::max(p.x, q.x));
-                                found = true;
-                                continue;
-                            }
-                            const double t = (at - y0) / (y1 - y0);
-                            const double x = p.x + t * (q.x - p.x);
-                            lx = std::min(lx, x);
-                            hx = std::max(hx, x);
-                            found = true;
-                        }
-                        if (found)
-                        {
-                            a = std::max(lenLo, lx);
-                            b = std::min(lenHi, hx);
-                        }
-                    }
-                    else
-                    {
-                        bool found = false;
-                        double ly = lenLo, hy = lenHi;
-                        for (std::size_t i = 0; i < inner.size(); ++i)
-                        {
-                            const Point2& p = inner[i];
-                            const Point2& q = inner[(i + 1) % inner.size()];
-                            const double x0 = p.x, x1 = q.x;
-                            if ((at < std::min(x0, x1) - 1e-9) ||
-                                (at > std::max(x0, x1) + 1e-9))
-                                continue;
-                            if (std::fabs(x1 - x0) < 1e-9)
-                            {
-                                ly = std::min(ly, std::min(p.y, q.y));
-                                hy = std::max(hy, std::max(p.y, q.y));
-                                found = true;
-                                continue;
-                            }
-                            const double t = (at - x0) / (x1 - x0);
-                            const double y = p.y + t * (q.y - p.y);
-                            ly = std::min(ly, y);
-                            hy = std::max(hy, y);
-                            found = true;
-                        }
-                        if (found)
-                        {
-                            a = std::max(lenLo, ly);
-                            b = std::min(lenHi, hy);
-                        }
-                    }
-
-                    if (b - a <= 1e-9)
-                        continue;
-
-                    Contour pass;
-                    if (alongX)
-                    {
-                        pass.push_back(Point2{a, at});
-                        pass.push_back(Point2{b, at});
-                    }
-                    else
-                    {
-                        pass.push_back(Point2{at, a});
-                        pass.push_back(Point2{at, b});
-                    }
-                    loops.push_back(pass);
-                }
-            }
-        }
+        const std::vector<Contour> centre =
+            buildCentrePasses(loops.back(), tool.radius(), stepOver);
+        for (const Contour& pass : centre)
+            loops.push_back(pass);
     }
+
 
     // NOTE on loop transitions
     //
@@ -1292,6 +1272,113 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
     {
         out.error = "every pocket loop is blocked by the islands";
         return out;
+    }
+
+    // ---- centre cleanup ----
+    //
+    // The loops above stop where the offset collapses, exactly as in the island-free case,
+    // and this function used to have no centre cleanup at all - so any pocket with a hole
+    // in it was left with an uncut band down the middle. That is what made the corner
+    // check report dozens of leftover regions on the real part.
+    //
+    // Each pass is clipped against the islands: a pass that would run through a hole is
+    // cut into the pieces either side of it, which is why the result is pushed per piece
+    // rather than as one contour.
+    if (!loopsWithPieces.empty())
+    {
+        // The band to cover is the region inside the LAST concentric loop. That loop is
+        // not usable as a boundary here: the islands cut it into open fragments, each only
+        // a few vertices long, and buildCentrePasses() needs a closed contour.
+        //
+        // The last loop offset is reconstructed instead - it is the innermost closed shape
+        // the loops were derived from, minus one more step over.
+        const int lastOffset = static_cast<int>(loopsWithPieces.size());
+
+        // The innermost loop, used as the region the centre passes must cover.
+        //
+        // The loops are numbered 1..N where loop i is offset i*stepOver inside loopBase.
+        // The innermost one is therefore offset N, and the passes must cover its interior -
+        // nothing inside it was cut by any loop, because the loops stopped there.
+        //
+        // Getting this off by one used to make the passes cover the sliver one step
+        // further in, which on a 79x47 pocket was 39.4x7.4 while the real untouched band
+        // was 64.6x32.6 - the middle of the part stayed uncut.
+        const int bandOffset = lastOffset;
+
+        Contour band = offsetContour(loopBase, -(bandOffset * stepOver));
+
+        // If exactly that offset collapsed, step one out; the innermost surviving loop is
+        // then lastOffset-1 and its interior is still what needs covering.
+        if (band.size() < 3 && bandOffset > 1)
+            band = offsetContour(loopBase, -((bandOffset - 1) * stepOver));
+
+        const std::vector<Contour> centre =
+            (band.size() >= 3) ? buildCentrePasses(band, tool.radius(), stepOver)
+                               : std::vector<Contour>{};
+
+
+        for (const Contour& pass : centre)
+        {
+#ifdef MYCAM_HAS_CLIPPER2
+            // A two-point pass is not a polygon; give it a little width so the boolean can
+            // split it where it crosses a hole.
+            Contour thick;
+            const double w = 0.01;
+            const Point2& p0 = pass.front();
+            const Point2& p1 = pass.back();
+            const double dx = p1.x - p0.x, dy = p1.y - p0.y;
+            const double len = std::sqrt(dx * dx + dy * dy);
+            if (len > 1e-9)
+            {
+                const double nx = -dy / len * w;
+                const double ny = dx / len * w;
+                thick.push_back(Point2{p0.x + nx, p0.y + ny});
+                thick.push_back(Point2{p1.x + nx, p1.y + ny});
+                thick.push_back(Point2{p1.x - nx, p1.y - ny});
+                thick.push_back(Point2{p0.x - nx, p0.y - ny});
+            }
+
+            if (thick.size() < 3)
+                continue;
+
+            if (inflatedIslands.empty())
+            {
+                loopsWithPieces.push_back({pass});
+                continue;
+            }
+
+            // The centre pass thickened into a sliver, minus the inflated holes: what comes
+            // back is the pieces either side of any hole it crossed.
+            const std::vector<Contour> bands = subtractIslands(thick, inflatedIslands);
+
+            for (const Contour& piece : bands)
+            {
+                if (piece.size() < 3)
+                    continue;
+
+                // Project the surviving piece back onto the original pass direction and emit the
+                // segment it spans. The piece is a thin band around the pass line, so its
+                // projected extent IS the part of the pass that was not blocked.
+                double t0 = 1e18, t1 = -1e18;
+                for (const Point2& v : piece)
+                {
+                    const double t = ((v.x - p0.x) * dx + (v.y - p0.y) * dy) / (len * len);
+                    t0 = std::min(t0, t);
+                    t1 = std::max(t1, t);
+                }
+
+                if (t1 - t0 > 1e-9)
+                {
+                    Contour seg;
+                    seg.push_back(Point2{p0.x + t0 * dx, p0.y + t0 * dy});
+                    seg.push_back(Point2{p0.x + t1 * dx, p0.y + t1 * dy});
+                    loopsWithPieces.push_back({seg});
+                }
+            }
+#else
+            loopsWithPieces.push_back({pass});
+#endif
+        }
     }
 
     // Emit the path.

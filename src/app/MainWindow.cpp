@@ -1693,6 +1693,30 @@ void MainWindow::onBuildProgram()
     summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
                               "一个文件包含换刀，按顺序运行即可</span>");
 
+    // Say plainly whether the corner pass made it in. Its group box can be ticked while
+    // the button pressed was "生成刀路 & G 代码", which does not build a program at all -
+    // and that was indistinguishable from a clearing pass that silently produced nothing.
+    const bool cleanRequested = m_cleanBox && m_cleanBox->isChecked();
+    bool cleanPresent = false;
+    for (const ProgramResult::Step& s : r.steps)
+    {
+        if (s.label.find("清角") != std::string::npos)
+            cleanPresent = true;
+    }
+
+    if (cleanRequested && !cleanPresent)
+    {
+        summary += QStringLiteral("<br><span style='color:#c0392b;'>"
+                                  "⚠ 已勾选「清角」，但这道程序里没有清角工序</span>");
+    }
+    else if (cleanRequested)
+    {
+        summary += QStringLiteral("<br><span style='color:#2c7a5c;'>"
+                                  "清角已包含（T%1 Ø%2）</span>")
+                       .arg(m_cleanToolNumber ? m_cleanToolNumber->value() : 0)
+                       .arg(m_cleanDiameter ? m_cleanDiameter->value() : 0.0, 0, 'f', 2);
+    }
+
     m_summary->setText(summary);
     statusBar()->showMessage(QStringLiteral("完整程序已生成 - %1 道工序，%2 行")
                                  .arg(r.steps.size())
