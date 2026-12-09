@@ -662,23 +662,21 @@ int ContourToolpath::countPocketLoops(const Contour&         contour,
     const double wallDist = tool.radius() + params.radialAllowance;
     const double stepOver = tool.diameter * ratio;
 
+    const Contour base = cur;
+
     int loops = 0;
 
-    // Loop 0: finish the wall.
-    cur = offsetContour(cur, -wallDist);
-    if (cur.empty())
-        return 0;
-    ++loops;
-
-    // Further loops: step inward until the offset collapses.
-    // Guard against runaway loops for degenerate input.
-    const int kMaxLoops = 5000;
-    while (loops < kMaxLoops)
+    // Count the loops without chaining the offsets.
+    //
+    // Offsetting each loop from the previous one accumulates the offsetter's per-vertex
+    // rounding; after several loops a rectangle is visibly skewed. Offsetting the base
+    // contour by an increasing distance gives the same geometry without the drift - this
+    // function only needs the count, but it must agree with the generator that does.
+    for (int i = 0; i < 5000; ++i)
     {
-        const Contour next = offsetContour(cur, -stepOver);
+        const Contour next = offsetContour(base, -(wallDist + i * stepOver));
         if (next.empty())
             break;
-        cur = next;
         ++loops;
     }
 
@@ -718,24 +716,32 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
     const double rapidZ   = std::max(params.safeZ, params.stockTopZ) + params.retractClearance;
 
     // Build the concentric loops first, then emit the path.
+    //
+    // Every loop is offset from the ORIGINAL contour, never from the previous loop.
+    //
+    // Offsetting a pointer in the original design looked equivalent - each loop is one
+    // step over inside the last - but the offsetter rounds every vertex it produces, so
+    // the error accumulates: by the eighth loop a 100x60 rectangle came out visibly
+    // skewed, a parallelogram rather than a smaller rectangle. Offsetting the base
+    // contour by (wall + i * stepOver) has exactly the same geometry with no accumulation,
+    // and also keeps the loop count and the corners exact.
     std::vector<Contour> loops;
 
-    Contour cur = offsetContour(base, -wallDist);
-    if (cur.empty())
+    const int kMaxLoops = 5000;
+
+    for (int i = 0; i < kMaxLoops; ++i)
+    {
+        const Contour next = offsetContour(base, -(wallDist + i * stepOver));
+        if (next.empty())
+            break;
+
+        loops.push_back(next);
+    }
+
+    if (loops.empty())
     {
         out.error = "tool does not fit inside the pocket";
         return out;
-    }
-    loops.push_back(cur);
-
-    const int kMaxLoops = 5000;
-    while (static_cast<int>(loops.size()) < kMaxLoops)
-    {
-        const Contour next = offsetContour(cur, -stepOver);
-        if (next.empty())
-            break;
-        cur = next;
-        loops.push_back(cur);
     }
 
     // ---- centre cleanup ----
@@ -1233,23 +1239,27 @@ MultiToolpathResult ContourToolpath::generatePocketAvoiding(const Contour&      
             loopsWithPieces.push_back(clipped);
     }
 
-    // Further loops step inward from the OUTERMOST first loop.
-    Contour cur = firstLoops.front();
+    // Further loops step inward, each offset from the ORIGINAL first loop rather than
+    // from the previous one.
+    //
+    // Chaining the offsets accumulates the offsetter's per-vertex rounding: after several
+    // loops a rectangle comes out skewed into a parallelogram. Offsetting the same base by
+    // an increasing distance has identical geometry and no drift.
+    const Contour loopBase = firstLoops.front();
 
     const int kMaxLoops = 5000;
-    int loopCount = 1;
-    while (loopCount < kMaxLoops)
+    for (int loopCount = 1; loopCount < kMaxLoops; ++loopCount)
     {
-        const Contour next = offsetContour(cur, -stepOver);
+        // firstLoops.front() is already inset by wallDist, so the additional inset is
+        // one step over for the second loop, two for the third, and so on.
+        const Contour next = offsetContour(loopBase, -(loopCount * stepOver));
         if (next.empty())
             break;
-        cur = next;
-        ++loopCount;
 
 #ifdef MYCAM_HAS_CLIPPER2
-        const std::vector<Contour> clipped = subtractIslands(cur, inflatedIslands);
+        const std::vector<Contour> clipped = subtractIslands(next, inflatedIslands);
 #else
-        const std::vector<Contour> clipped = clipLoopAgainstIslands(cur, inflatedIslands);
+        const std::vector<Contour> clipped = clipLoopAgainstIslands(next, inflatedIslands);
 #endif
         if (!clipped.empty())
             loopsWithPieces.push_back(clipped);

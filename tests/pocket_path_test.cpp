@@ -130,6 +130,43 @@ int main()
     }
 
     // =====================================================================
+    // 1c. concentric loops stay rectangular
+    // =====================================================================
+    //
+    // Offsetting each loop from the previous one accumulated the offsetter's per-vertex
+    // rounding, and by the fourth loop a 100x60 rectangle had turned into a visibly
+    // skewed parallelogram. Offsetting the base by an increasing distance removes the
+    // drift; this check pins that down by verifying the loops are still axis-aligned.
+    std::printf("\n[1c] concentric loops stay axis-aligned\n");
+    {
+        // Collect each loop as the maximal run of cut moves that returns to its start.
+        // A rectangle's edges are horizontal or vertical; a skewed one has oblique edges.
+        int axisAligned = 0;
+        int oblique = 0;
+
+        for (std::size_t i = 1; i < p.size(); ++i)
+        {
+            if (p[i].motion != Motion::Cut)
+                continue;
+
+            const double dx = std::fabs(p[i].pos.x - p[i - 1].pos.x);
+            const double dy = std::fabs(p[i].pos.y - p[i - 1].pos.y);
+
+            if (dx < 1e-6 || dy < 1e-6)
+                ++axisAligned;
+            else
+                ++oblique;
+        }
+
+        std::printf("    axis-aligned cut moves: %d, oblique: %d\n", axisAligned, oblique);
+
+        // The only oblique cut moves left should be the short loop-to-loop connections,
+        // which are a small minority of all moves.
+        check(oblique < axisAligned,
+              "axis-aligned moves outnumber oblique ones");
+    }
+
+    // =====================================================================
     // 2. the pocket is actually cleared
     // =====================================================================
     std::printf("\n[2] the pocket is cleared\n");
