@@ -167,6 +167,37 @@ int main()
     }
 
     // =====================================================================
+    // 1d. the retract happens where the tool is
+    // =====================================================================
+    //
+    // In continuous mode one retract is emitted per level. It used to be placed at
+    // loops.back().front() - the START of the last loop - but the last loop is the open
+    // centre pass, which the tool leaves at its far END. The result was a cut-across move
+    // from one side of the pocket to the other before retracting.
+    std::printf("\n[1d] the retract starts where the tool stopped\n");
+    {
+        double worst = 0.0;
+
+        for (std::size_t i = 1; i < p.size(); ++i)
+        {
+            if (p[i].motion != Motion::Rapid || p[i - 1].motion == Motion::Rapid)
+                continue;
+
+            // A rapid that follows cutting: it must not move far in XY while still at
+            // depth, or the tool drags sideways through the part.
+            const double dx = std::fabs(p[i].pos.x - p[i - 1].pos.x);
+            const double dy = std::fabs(p[i].pos.y - p[i - 1].pos.y);
+            const double d = std::sqrt(dx * dx + dy * dy);
+
+            if (std::fabs(p[i].pos.z - p[i - 1].pos.z) > 1e-6 && d > worst)
+                worst = d;
+        }
+
+        std::printf("    largest XY move during a retract: %.2f mm\n", worst);
+        check(worst < 1e-6, "a retract lifts straight up, with no sideways travel");
+    }
+
+    // =====================================================================
     // 2. the pocket is actually cleared
     // =====================================================================
     std::printf("\n[2] the pocket is cleared\n");

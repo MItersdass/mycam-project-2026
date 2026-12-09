@@ -1015,6 +1015,13 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
     {
         bool firstLoop = true;
 
+        // Where the cutter physically stops, which is NOT always a loop's first point:
+        // a closed loop ends back at its start, but a two-point centre pass is left open
+        // and ends at its far end. Tracking the real position here is what makes the
+        // retract happen where the tool is, instead of at a point it never reached.
+        Point2 lastPos{0.0, 0.0};
+        bool haveLastPos = false;
+
         for (const Contour& loop : loops)
         {
             // Two points are allowed: the centre-cleanup pass is a single straight
@@ -1048,18 +1055,24 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
             // area to close, and returning to its start would cut the same line
             // twice.
             if (!isCentrePass)
+            {
                 add(start.x, start.y, z, Motion::Cut);
+                lastPos = start;
+            }
+            else
+            {
+                // Open pass: the tool stops at its far end.
+                lastPos = loop.back();
+            }
+            haveLastPos = true;
 
             if (!params.continuousPocket)
                 add(start.x, start.y, rapidZ, Motion::Rapid);
         }
 
-        // One retract per level in continuous mode.
-        if (params.continuousPocket && !loops.empty())
-        {
-            const Point2 last = loops.back().front();
-            add(last.x, last.y, rapidZ, Motion::Rapid);
-        }
+        // One retract per level in continuous mode, from where the tool actually is.
+        if (params.continuousPocket && haveLastPos)
+            add(lastPos.x, lastPos.y, rapidZ, Motion::Rapid);
     }
 
     out.ok        = true;
