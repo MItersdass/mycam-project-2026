@@ -5,6 +5,8 @@
 
 #include "gcode/GCodeWriter.h"
 #include "toolpath/ContourToolpath.h"
+#include "toolpath/CornerClean.h"
+#include "toolpath/LeftoverCheck.h"
 
 namespace cam {
 
@@ -66,6 +68,7 @@ const char* operationTypeName(OperationType t)
     case OperationType::Drill:   return "钻孔";
     case OperationType::Pocket:  return "挖腔";
     case OperationType::Contour: return "轮廓铣";
+    case OperationType::CornerClean: return "清角";
     }
     return "未知";
 }
@@ -98,6 +101,11 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
     g += "O" + std::to_string(options.programNo) + " (MYCAM)\n";
 
     int currentTool = -1;   // -1 = nothing in the spindle yet
+
+    // Path of the most recent pocket operation, kept so a following CornerClean pass
+    // knows what was already cut. Corner cleaning is defined as "remove what the last
+    // pocket left behind", so it is meaningless without that path.
+    AnnotatedToolpath lastPocketPath;
 
     for (std::size_t i = 0; i < operations.size(); ++i)
     {
@@ -186,6 +194,60 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
 
             ContourToolpath gen;
 
+            // ---- corner cleaning ----
+            //
+            // Needs the previous pocket pass to know what was left uncut. Without it
+            // there is no leftover region to follow, and emitting a path anyway would
+            // be guessing - so that is a hard error rather than a silently empty op.
+            if (op.type == OperationType::CornerClean)
+            {
+                if (lastPocketPath.empty())
+                {
+                    step.error = "清角工序前没有挖腔工序，无法确定残料位置";
+                    res.steps.push_back(step);
+                    res.error = "工序 " + std::to_string(i + 1) + "（" + op.label() + "）："
+                                + step.error;
+                    return res;
+                }
+
+                // The leftover is measured for the SMALL tool's target: a Ø2 cutter is
+                // expected to reach closer to the wall than the Ø6 that roughed it, and
+                // the difference is exactly what this pass removes.
+                const LeftoverReport leftover =
+                    findPocketLeftover(lastPocketPath, contour, holeLoops, op.tool);
+
+                CornerCleanParams cp;
+                cp.stepOverRatio = op.stepOverRatio;
+                cp.safeZ         = op.safeZ;
+
+                const CornerCleanResult cr =
+                    generateCornerClean(leftover, op.tool, mp, cp);
+
+                if (!cr.ok)
+                {
+                    step.error = cr.error;
+                    res.steps.push_back(step);
+                    res.error = "工序 " + std::to_string(i + 1) + "（" + op.label() + "）："
+                                + cr.error;
+                    return res;
+                }
+
+                GCodeOptions go;
+                go.scope           = GCodeScope::MotionOnly;
+                go.emitLineNumbers = false;
+                go.emitComments    = true;
+
+                GCodeWriter writer;
+                body = writer.build(cr.path, op.tool, mp, go);
+
+                for (const PathPoint& p : cr.path)
+                    res.preview.push_back(p);
+
+                step.ok = true;
+                res.steps.push_back(step);
+                continue;
+            }
+
             MultiToolpathResult tp;
             if (op.type == OperationType::Pocket)
             {
@@ -218,6 +280,11 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
 
             for (const PathPoint& p : tp.annotated)
                 res.preview.push_back(p);
+
+            // Remember what was cut so a following CornerClean pass has something to
+            // measure against.
+            if (op.type == OperationType::Pocket)
+                lastPocketPath = tp.annotated;
         }
 
         g += body;

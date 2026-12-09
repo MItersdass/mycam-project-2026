@@ -177,6 +177,8 @@ list(APPEND APP_SOURCES
     src/toolpath/LeftoverCheck.h
     src/toolpath/Drilling.cpp
     src/toolpath/Drilling.h
+    src/toolpath/CornerClean.cpp
+    src/toolpath/CornerClean.h
     src/toolpath/Playback.cpp
     src/toolpath/Playback.h
     src/gcode/GCodeWriter.cpp

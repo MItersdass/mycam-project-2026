@@ -32,9 +32,10 @@ namespace cam {
 
 enum class OperationType
 {
-    Drill,     // fixed cycle over the model's holes
-    Pocket,    // concentric clearing
-    Contour    // follow the outline
+    Drill,       // fixed cycle over the model's holes
+    Pocket,      // concentric clearing
+    Contour,     // follow the outline
+    CornerClean  // small cutter following the corners a pocket could not reach
 };
 
 const char* operationTypeName(OperationType t);

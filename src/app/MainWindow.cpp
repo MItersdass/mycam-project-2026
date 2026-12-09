@@ -368,6 +368,74 @@ void MainWindow::buildUi()
         syncStepOver();
     }
 
+    // Corner cleaning group
+    //
+    // The roughing pass cannot reach the corners of a pocket - the cutter's centre stops
+    // one radius from each wall - so a small percentage of the area is always left
+    // behind. This group adds the pass a machinist would make: a smaller cutter that
+    // follows each corner.
+    {
+        m_cleanBox = new QGroupBox(QStringLiteral("清角"), paramPanel);
+        m_cleanBox->setCheckable(true);
+        m_cleanBox->setChecked(false);
+        m_cleanBox->setToolTip(
+            QStringLiteral("挖腔后换一把小刀清拐角残料。\n"
+                           "挖腔用大刀时，每个内拐角都会留一点切不到的材料\n"
+                           "（刀具半径决定），清角工序用更小的刀把它切干净。"));
+
+        auto* form = new QFormLayout(m_cleanBox);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
+
+        m_cleanToolNumber = new QSpinBox(m_cleanBox);
+        guardWheel(m_cleanToolNumber);
+        m_cleanToolNumber->setRange(1, 99);
+        m_cleanToolNumber->setValue(3);
+        m_cleanToolNumber->setPrefix(QStringLiteral("T"));
+
+        m_cleanDiameter = makeDoubleSpin(m_cleanBox, 0.1, 50.0, 0.5, 2,
+                                         QStringLiteral(" mm"));
+        m_cleanDiameter->setValue(2.00);
+        m_cleanDiameter->setToolTip(
+            QStringLiteral("清角刀直径，应明显小于挖腔刀。\n"
+                           "越小能进的拐角越尖，但也越容易断。"));
+
+        m_cleanSpeed = makeSpin(m_cleanBox, 100, 30000, 500, QStringLiteral(" rpm"));
+        m_cleanSpeed->setValue(9000);
+        m_cleanSpeed->setToolTip(QStringLiteral("小刀需要更高的转速才能达到切削速度。"));
+
+        m_cleanFeed = makeDoubleSpin(m_cleanBox, 10.0, 5000.0, 10.0, 0,
+                                     QStringLiteral(" mm/min"));
+        m_cleanFeed->setValue(150.0);
+
+        m_cleanInfo = new QLabel(m_cleanBox);
+        m_cleanInfo->setWordWrap(true);
+        m_cleanInfo->setStyleSheet(
+            QStringLiteral("color:#555c66; font-size:11px;"));
+        m_cleanInfo->setText(QStringLiteral("挖腔后自动分析残料并清角"));
+
+        form->addRow(QStringLiteral("刀号"), m_cleanToolNumber);
+        form->addRow(QStringLiteral("直径"), m_cleanDiameter);
+        form->addRow(QStringLiteral("转速"), m_cleanSpeed);
+        form->addRow(QStringLiteral("进给"), m_cleanFeed);
+        form->addRow(QString(), m_cleanInfo);
+
+        paramLayout->addWidget(m_cleanBox);
+
+        // The tool number must differ from the milling and drilling ones, otherwise the
+        // post-processor omits the tool change and the machine keeps the wrong cutter.
+        auto syncClean = [this]()
+        {
+            const bool on = m_cleanBox->isChecked();
+            m_cleanToolNumber->setEnabled(on);
+            m_cleanDiameter->setEnabled(on);
+            m_cleanSpeed->setEnabled(on);
+            m_cleanFeed->setEnabled(on);
+        };
+        connect(m_cleanBox, &QGroupBox::toggled, this, [syncClean](bool) { syncClean(); });
+        syncClean();
+    }
+
     // Preset group
     {
         auto* box = new QGroupBox(QStringLiteral("参数预设"), paramPanel);
@@ -1524,7 +1592,69 @@ void MainWindow::onBuildProgram()
 
     // Drilling first: an open hole lets the mill run straight through instead of
     // orbiting it, and the drill does not have to start in an already-cleared void.
-    const std::vector<Operation> ops{opDrill, opMill};
+    //
+    // Corner cleaning, when enabled, runs last: it removes what the pocket pass could
+    // not reach, so it must come after that pass and before the program ends.
+    std::vector<Operation> ops{opDrill, opMill};
+
+    if (m_cleanBox && m_cleanBox->isChecked())
+    {
+        if (strategyId != 1)
+        {
+            QMessageBox::warning(
+                this, QStringLiteral("清角需要挖腔"),
+                QStringLiteral("清角工序只对挖腔有意义。\n\n"
+                               "当前方式是「%1」，没有可清理的内拐角。\n"
+                               "请把「方式」改成挖腔，或取消勾选「清角」。")
+                    .arg(m_strategy ? m_strategy->currentText() : QString()));
+            return;
+        }
+
+        Tool clean;
+        clean.number   = m_cleanToolNumber->value();
+        clean.diameter = m_cleanDiameter->value();
+
+        // A corner tool that is not smaller than the roughing tool cannot reach any
+        // corner the big tool missed - the whole point is the radius difference.
+        if (clean.diameter >= mill.diameter)
+        {
+            QMessageBox::warning(
+                this, QStringLiteral("清角刀太大"),
+                QStringLiteral("清角刀 Ø%1 不小于挖腔刀 Ø%2。\n\n"
+                               "清角靠的是更小的半径才能进拐角，刀具必须明显更小。\n"
+                               "建议 Ø%2 的一半左右。")
+                    .arg(clean.diameter, 0, 'f', 2)
+                    .arg(mill.diameter, 0, 'f', 2));
+            return;
+        }
+
+        if (clean.number == mill.number || clean.number == drill.number)
+        {
+            QMessageBox::warning(
+                this, QStringLiteral("刀具号冲突"),
+                QStringLiteral("清角刀 T%1 与钻孔或铣削用了同一个刀具号。\n\n"
+                               "三道工序是三把不同的刀，必须各自使用不同的刀具号。")
+                    .arg(clean.number));
+            return;
+        }
+
+        Operation opClean;
+        opClean.type            = OperationType::CornerClean;
+        opClean.tool            = clean;
+        opClean.spindleSpeed    = m_cleanSpeed ? m_cleanSpeed->value() : 9000.0;
+        opClean.feedRate        = m_cleanFeed ? m_cleanFeed->value() : 150.0;
+        opClean.plungeFeed      = opClean.feedRate * 0.4;
+        opClean.safeZ           = params.safeZ;
+        opClean.stockTopZ       = params.stockTopZ;
+        opClean.finalZ          = params.finalZ;
+        opClean.cutDepth        = params.cutDepth;
+        opClean.stepOverRatio   = 0.5;
+        opClean.climbMilling    = params.climbMilling;
+        opClean.useArcs         = params.useArcs;
+        opClean.continuousPocket = true;
+
+        ops.push_back(opClean);
+    }
 
     ProgramOptions po;
     po.useG54    = m_useG54 ? m_useG54->isChecked() : true;

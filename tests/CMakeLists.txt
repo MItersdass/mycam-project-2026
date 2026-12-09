@@ -46,6 +46,7 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/toolpath/ArcFitter.cpp
     ${PROJECT_ROOT}/src/toolpath/LeftoverCheck.cpp
     ${PROJECT_ROOT}/src/toolpath/Drilling.cpp
+    ${PROJECT_ROOT}/src/toolpath/CornerClean.cpp
     ${PROJECT_ROOT}/src/toolpath/Playback.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
@@ -144,6 +145,12 @@ add_executable(playback_test playback_test.cpp ${CORE_SOURCES})
 cam_setup_target(playback_test)
 
 # ---------------------------------------------------------------------------
+# 10. Corner cleaning: a small cutter removes what the roughing pass cannot reach
+# ---------------------------------------------------------------------------
+add_executable(corner_clean_test corner_clean_test.cpp ${CORE_SOURCES})
+cam_setup_target(corner_clean_test)
+
+# ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
 add_executable(offset_stress offset_stress.cpp ${CORE_SOURCES})
@@ -162,3 +169,4 @@ add_test(NAME drill_test COMMAND drill_test)
 add_test(NAME program_test COMMAND program_test)
 add_test(NAME validator_test COMMAND validator_test)
 add_test(NAME playback_test COMMAND playback_test)
+add_test(NAME corner_clean_test COMMAND corner_clean_test)

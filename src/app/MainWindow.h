@@ -21,6 +21,7 @@
 #include "toolpath/Playback.h"
 
 class QDoubleSpinBox;
+class QGroupBox;
 class QSpinBox;
 class QCheckBox;
 class QPlainTextEdit;
@@ -199,6 +200,14 @@ private:
     // --- output widgets ---
     ContourPreview* m_preview  = nullptr;
     QPlainTextEdit* m_gcode    = nullptr;
+
+    // Corner cleaning (rest machining with a smaller cutter).
+    QGroupBox*      m_cleanBox        = nullptr;
+    QSpinBox*       m_cleanToolNumber = nullptr;
+    QDoubleSpinBox* m_cleanDiameter   = nullptr;
+    QSpinBox*       m_cleanSpeed      = nullptr;
+    QDoubleSpinBox* m_cleanFeed       = nullptr;
+    QLabel*         m_cleanInfo       = nullptr;
     QLabel*         m_summary  = nullptr;
     QLabel*         m_contourLabel = nullptr;
     QLabel*         m_validationLabel = nullptr;
