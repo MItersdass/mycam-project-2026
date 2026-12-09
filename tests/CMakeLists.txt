@@ -156,12 +156,21 @@ cam_setup_target(corner_clean_test)
 add_executable(pocket_path_test pocket_path_test.cpp ${CORE_SOURCES})
 cam_setup_target(pocket_path_test)
 
+# ---------------------------------------------------------------------------
+# 12. Corner cleaning on the real part shape: 79x47 with four through holes
+# ---------------------------------------------------------------------------
+add_executable(corner_clean_real corner_clean_real.cpp ${CORE_SOURCES})
+cam_setup_target(corner_clean_real)
+
 # Informational dump of concentric offsets (always exit 0).
 add_executable(offset_debug offset_debug.cpp ${CORE_SOURCES})
 cam_setup_target(offset_debug)
 
 add_executable(path_debug path_debug.cpp ${CORE_SOURCES})
 cam_setup_target(path_debug)
+
+add_executable(pocket_debug pocket_debug.cpp ${CORE_SOURCES})
+cam_setup_target(pocket_debug)
 
 # ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
@@ -184,3 +193,4 @@ add_test(NAME validator_test COMMAND validator_test)
 add_test(NAME playback_test COMMAND playback_test)
 add_test(NAME corner_clean_test COMMAND corner_clean_test)
 add_test(NAME pocket_path_test COMMAND pocket_path_test)
+add_test(NAME corner_clean_real COMMAND corner_clean_real)

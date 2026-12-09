@@ -173,17 +173,23 @@ std::vector<Contour> ContourToolpath::subtractIslands(const Contour&            
     const Clipper2Lib::PathsD diff =
         Clipper2Lib::Difference(subj, clip, Clipper2Lib::FillRule::NonZero);
 
-    // A surviving region that contains a hole comes back as an outer loop plus
-    // one inner loop per hole. For toolpath purposes both are boundaries the
-    // cutter can follow, so every loop is normalised to counter-clockwise and
-    // returned as an independent closed path.
+    // Only the OUTER boundaries are material to be cut.
     //
-    // Callers that must distinguish material from void use pointInPolygon on the
-    // islands, which is what generatePocketAvoiding() does.
+    // Difference() returns a surviving region as its outer boundary (wound
+    // counter-clockwise) plus one inner boundary per hole (wound clockwise). Taking the
+    // absolute area treated both as toolpath, so the cutter was told to trace around the
+    // inside of every island - which on a pocket with four holes produced four extra
+    // circles through empty air, and made the leftover report claim 100 % of the pocket
+    // was uncut.
+    //
+    // A point inside a hole is not a place to cut: it is empty.
     for (const Clipper2Lib::PathD& p : diff)
     {
-        Contour piece = fromClipper(p);
-        if (piece.size() >= 3 && std::fabs(signedArea2(piece)) > 1e-6)
+        // Keep the winding: fromClipper() normalises every loop to CCW, which would
+        // erase the very distinction this loop is testing for.
+        Contour piece = fromClipperKeepWinding(p);
+
+        if (piece.size() >= 3 && signedArea2(piece) > 1e-6)
             result.push_back(piece);
     }
 
