@@ -156,6 +156,13 @@ cam_setup_target(corner_clean_test)
 add_executable(pocket_path_test pocket_path_test.cpp ${CORE_SOURCES})
 cam_setup_target(pocket_path_test)
 
+# Informational dump of concentric offsets (always exit 0).
+add_executable(offset_debug offset_debug.cpp ${CORE_SOURCES})
+cam_setup_target(offset_debug)
+
+add_executable(path_debug path_debug.cpp ${CORE_SOURCES})
+cam_setup_target(path_debug)
+
 # ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------

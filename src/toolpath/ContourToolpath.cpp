@@ -981,7 +981,7 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
             if (first)
             {
                 // Keep the outer loop's own entry; it follows a plunge from clear air.
-                anchor = loop.back();
+                anchor = loop.front();
                 first = false;
                 continue;
             }
@@ -1003,7 +1003,11 @@ MultiToolpathResult ContourToolpath::generatePocket(const Contour&         conto
                             loop.begin() + static_cast<std::ptrdiff_t>(best),
                             loop.end());
 
-            anchor = loop.back();
+            // After a loop is traced it is CLOSED, so the cutter is back at its FIRST
+            // point - not at its last. Using back() here pointed the anchor at a corner
+            // the tool never occupied, and the next loop then entered from the opposite
+            // side: a diagonal right across the part.
+            anchor = loop.front();
         }
     }
 
