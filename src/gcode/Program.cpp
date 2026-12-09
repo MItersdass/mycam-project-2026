@@ -194,6 +194,10 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
 
             ContourToolpath gen;
 
+            // Set when the corner branch has already produced the body, so the shared
+            // pocket/contour path below is skipped without skipping the epilogue.
+            bool cornerDone = false;
+
             // ---- corner cleaning ----
             //
             // Needs the previous pocket pass to know what was left uncut. Without it
@@ -210,11 +214,23 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
                     return res;
                 }
 
-                // The leftover is measured for the SMALL tool's target: a Ø2 cutter is
-                // expected to reach closer to the wall than the Ø6 that roughed it, and
-                // the difference is exactly what this pass removes.
+                // The leftover must be measured against the ROUGHING tool's target, not the small
+                // tool's.
+                //
+                // findPocketLeftover() shrinks the target by the tool radius: a Ø2 cutter is
+                // expected to reach within 1 mm of the wall, a Ø6 one only within 3 mm.
+                // Measuring an Ø6 path against a Ø2 target reports the whole 2 mm band it can
+                // never reach as "missed", and generateCornerClean() refuses missed regions
+                // on principle - so the pass came out empty.
+                //
+                // The right question is "what did the big tool leave behind", which is what
+                // the roughing tool's target answers.
+                Tool roughTool = op.tool;
+                if (i > 0)
+                    roughTool = operations[i - 1].tool;
+
                 const LeftoverReport leftover =
-                    findPocketLeftover(lastPocketPath, contour, holeLoops, op.tool);
+                    findPocketLeftover(lastPocketPath, contour, holeLoops, roughTool);
 
                 CornerCleanParams cp;
                 cp.stepOverRatio = op.stepOverRatio;
@@ -243,48 +259,55 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
                 for (const PathPoint& p : cr.path)
                     res.preview.push_back(p);
 
-                step.ok = true;
-                res.steps.push_back(step);
-                continue;
+                // Fall through to the shared epilogue below.
+                //
+                // A `continue` here used to skip the epilogue's "M09 / M05" - worse, the
+                // body itself is appended there too, so the corner operation appeared in
+                // the file as a tool change and a spindle start followed immediately by
+                // M30: valid G-code, no motion at all.
+                cornerDone = true;
             }
 
-            MultiToolpathResult tp;
-            if (op.type == OperationType::Pocket)
+            if (!cornerDone)
             {
-                tp = op.avoidHoles
-                         ? gen.generatePocketAvoiding(contour, holeLoops, op.tool, mp,
-                                                      op.stepOverRatio)
-                         : gen.generatePocket(contour, op.tool, mp, op.stepOverRatio);
+                MultiToolpathResult tp;
+                if (op.type == OperationType::Pocket)
+                {
+                    tp = op.avoidHoles
+                             ? gen.generatePocketAvoiding(contour, holeLoops, op.tool, mp,
+                                                          op.stepOverRatio)
+                             : gen.generatePocket(contour, op.tool, mp, op.stepOverRatio);
+                }
+                else
+                {
+                    tp = gen.generateOuterAndHoles(contour, holeLoops, op.tool, mp);
+                }
+
+                if (!tp.ok)
+                {
+                    step.error = tp.error;
+                    res.steps.push_back(step);
+                    res.error = "工序 " + std::to_string(i + 1) + "（" + op.label() + "）："
+                                + tp.error;
+                    return res;
+                }
+
+                GCodeOptions go;
+                go.scope           = GCodeScope::MotionOnly;
+                go.emitLineNumbers = false;  // numbering would collide between blocks
+                go.emitComments    = true;
+
+                GCodeWriter writer;
+                body = writer.build(tp.annotated, op.tool, mp, go);
+
+                for (const PathPoint& p : tp.annotated)
+                    res.preview.push_back(p);
+
+                // Remember what was cut so a following CornerClean pass has something to
+                // measure against.
+                if (op.type == OperationType::Pocket)
+                    lastPocketPath = tp.annotated;
             }
-            else
-            {
-                tp = gen.generateOuterAndHoles(contour, holeLoops, op.tool, mp);
-            }
-
-            if (!tp.ok)
-            {
-                step.error = tp.error;
-                res.steps.push_back(step);
-                res.error = "工序 " + std::to_string(i + 1) + "（" + op.label() + "）："
-                            + tp.error;
-                return res;
-            }
-
-            GCodeOptions go;
-            go.scope           = GCodeScope::MotionOnly;
-            go.emitLineNumbers = false;  // numbering would collide between blocks
-            go.emitComments    = true;
-
-            GCodeWriter writer;
-            body = writer.build(tp.annotated, op.tool, mp, go);
-
-            for (const PathPoint& p : tp.annotated)
-                res.preview.push_back(p);
-
-            // Remember what was cut so a following CornerClean pass has something to
-            // measure against.
-            if (op.type == OperationType::Pocket)
-                lastPocketPath = tp.annotated;
         }
 
         g += body;
