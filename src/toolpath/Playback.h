@@ -35,7 +35,12 @@ struct PlaybackState
     double speed = 1.0;
 
     // Moves advanced per second at speed 1.0.
-    double movesPerSecond = 20.0;
+    //
+    // Lowered from 20 so the default playback is readable. A pocket path is hundreds of
+    // short moves, and at twenty per second the whole simulation finished before the eye
+    // could follow which loop was being cut. The multipliers are relative to this, so a
+    // user who wants the old pace selects 5×.
+    double movesPerSecond = 6.0;
 };
 
 struct ToolPosition

@@ -621,11 +621,16 @@ void MainWindow::buildUi()
         m_playSlider->setToolTip(QStringLiteral("拖动查看任意位置的刀具位置"));
 
         m_playSpeed = new QComboBox(playStrip);
+        // The listed values multiply PlaybackState::movesPerSecond. 1x is the default
+        // and is deliberately slow enough to follow; the faster entries are there for
+        // skimming a long program.
+        m_playSpeed->addItem(QStringLiteral("0.25×"), 0.25);
         m_playSpeed->addItem(QStringLiteral("0.5×"), 0.5);
         m_playSpeed->addItem(QStringLiteral("1×"), 1.0);
+        m_playSpeed->addItem(QStringLiteral("2×"), 2.0);
         m_playSpeed->addItem(QStringLiteral("5×"), 5.0);
         m_playSpeed->addItem(QStringLiteral("20×"), 20.0);
-        m_playSpeed->setCurrentIndex(1);
+        m_playSpeed->setCurrentIndex(2);   // 1x
         m_playSpeed->setToolTip(QStringLiteral("仿真速度"));
 
         m_playInfo = new QLabel(QStringLiteral("—"), playStrip);
@@ -1040,11 +1045,13 @@ void MainWindow::show3DWindow()
             m_play3dSlider->setRange(0, 1000);
 
             m_play3dSpeed = new QComboBox(bar3d);
+            m_play3dSpeed->addItem(QStringLiteral("0.25×"), 0.25);
             m_play3dSpeed->addItem(QStringLiteral("0.5×"), 0.5);
             m_play3dSpeed->addItem(QStringLiteral("1×"), 1.0);
+            m_play3dSpeed->addItem(QStringLiteral("2×"), 2.0);
             m_play3dSpeed->addItem(QStringLiteral("5×"), 5.0);
             m_play3dSpeed->addItem(QStringLiteral("20×"), 20.0);
-            m_play3dSpeed->setCurrentIndex(1);
+            m_play3dSpeed->setCurrentIndex(2);   // 1x, matching the main strip
             guardWheel(m_play3dSpeed);
 
             m_play3dInfo = new QLabel(QStringLiteral("—"), bar3d);
