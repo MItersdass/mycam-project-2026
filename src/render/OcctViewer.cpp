@@ -173,11 +173,14 @@ void OcctViewer::renderToImage()
     if (w <= 0 || h <= 0)
         return;
 
-    // Rasterise at the display's device pixel ratio so the image is sharp on a scaled
-    // monitor; paintEvent draws it back into the widget's logical rect.
-    const double dpr = devicePixelRatioF();
-    const int pw = std::max(1, static_cast<int>(w * dpr));
-    const int ph = std::max(1, static_cast<int>(h * dpr));
+    // Rasterise at LOGICAL size, not at the device pixel ratio.
+    //
+    // Rendering at 1.25x (this machine) means 1.56 times as many pixels for a result
+    // that is then scaled back down into the same logical rect: pure cost, no visible
+    // gain, and it was the main reason the view felt sluggish. The image is still
+    // smooth-scaled on the way out, so geometry edges stay acceptable.
+    const int pw = std::max(1, w);
+    const int ph = std::max(1, h);
 
     Image_AlienPixMap pix;
 
@@ -272,15 +275,14 @@ void OcctViewer::ensureInitialized()
 
     // Size AND position, in DEVICE pixels.
     //
-    // OCCT's Aspect_Window is expressed in physical pixels and it drives glViewport
-    // directly. Qt reports logical pixels here, so on a display with scaling above
-    // 100 % the OCCT window ends up smaller than the widget by exactly the scale
-    // factor - the viewport covers only the top-left corner and the rest stays
-    // unpainted, which reads as a black band on the right and bottom.
-    const double dpr = devicePixelRatioF();
+    // The window is sized in LOGICAL pixels, matching renderToImage().
+    //
+    // For an off-screen view the window's size is only what the projection is derived
+    // from - nothing is presented to the screen through it. Keeping it at logical size
+    // means the projection and the rasterised image agree, and the rendered pixel count
+    // stays at 1x instead of 1.25x (1.6x the work for no visible gain).
     m_impl->window->SetPosition(0, 0);
-    m_impl->window->SetSize(static_cast<int>(width() * dpr),
-                            static_cast<int>(height() * dpr));
+    m_impl->window->SetSize(std::max(1, width()), std::max(1, height()));
 
     if (!m_impl->window->IsMapped())
         m_impl->window->Map();
@@ -318,11 +320,14 @@ void OcctViewer::redraw()
     // Keep the OCCT window in step with the widget before every frame, but only when
     // the size actually changed: MustBeResized() rebuilds the viewport and doing it
     // thirty times a second would waste the whole frame budget.
+    //
+    // LOGICAL pixels, matching renderToImage(). The two must agree: if the window is
+    // sized in device pixels but the image is rasterised at logical size, the projection
+    // ratio no longer matches the target and the render comes out stretched or empty.
     if (!m_impl->window.IsNull())
     {
-        const double dpr = devicePixelRatioF();
-        const int w = static_cast<int>(width() * dpr);
-        const int h = static_cast<int>(height() * dpr);
+        const int w = width();
+        const int h = height();
 
         if (w > 0 && h > 0 && (w != m_syncedWidth || h != m_syncedHeight))
         {
@@ -378,35 +383,33 @@ void OcctViewer::paintEvent(QPaintEvent* event)
 
     QPainter p(this);
 
-    // Never rasterise from inside a paint event.
+    // The frame is produced HERE when there is none, and only then.
     //
-    // ToPixMap drives an OCCT Redraw on an off-screen buffer, and doing that while Qt
-    // is mid-paint can produce an empty buffer or re-enter this function - which is the
-    // intermittent black view. Frames are produced by redraw() (on a timer, on input
-    // and after a resize); this function only blits whatever is current.
+    // Deferring the first render to a singleShot meant the widget painted an empty
+    // background and waited for another paint event to show the result - and the only
+    // thing generating one was the user clicking the pane. That is exactly the "it only
+    // appears after I click in the middle" behaviour.
     //
-    // The one exception is the first paint, where there is no frame at all yet: the
-    // widget now has a size, so the context can be created and a frame requested for
-    // the next cycle.
-    if (!m_impl->initialized)
-    {
-        p.fillRect(rect(), QColor(0x1c, 0x1e, 0x22));
-        ensureInitialized();
-
-        if (m_impl->initialized)
-        {
-            // Defer: producing the frame here would render inside the paint event.
-            QTimer::singleShot(0, this, [this]() { redraw(); });
-        }
-        return;
-    }
-
+    // Rendering from inside paintEvent is safe with the re-entry guard in redraw(): the
+    // nested Redraw that ToPixMap performs returns immediately, so the buffer cannot be
+    // left half-written. When a frame already exists this function only blits it, which
+    // keeps ordinary repaints cheap.
     if (m_frame.isNull())
     {
-        // The view exists but has produced no frame yet; ask for one and paint the
-        // background for this cycle.
         p.fillRect(rect(), QColor(0x1c, 0x1e, 0x22));
-        QTimer::singleShot(0, this, [this]() { redraw(); });
+
+        if (!m_impl->initialized)
+            ensureInitialized();
+
+        if (m_impl->initialized)
+            redraw();          // fills m_frame
+
+        if (!m_frame.isNull())
+        {
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            p.drawImage(rect(), m_frame);
+        }
+
         return;
     }
 
@@ -427,11 +430,9 @@ void OcctViewer::resizeEvent(QResizeEvent* event)
         return;
     }
 
-    // Push the widget's NEW size in DEVICE pixels - see ensureInitialized() for why
-    // the device pixel ratio matters here.
-    const double dpr = devicePixelRatioF();
-    const int w = static_cast<int>(event->size().width() * dpr);
-    const int h = static_cast<int>(event->size().height() * dpr);
+    // Push the widget's NEW size in LOGICAL pixels, matching renderToImage().
+    const int w = event->size().width();
+    const int h = event->size().height();
 
     if (!m_impl->window.IsNull() && w > 0 && h > 0)
     {
