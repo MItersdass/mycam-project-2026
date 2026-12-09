@@ -108,6 +108,19 @@ private:
     // Last rendered frame, at device pixel resolution.
     QImage m_frame;
 
+    // Re-entry guard for redraw(): ToPixMap() drives its own Redraw, and a nested call
+    // can leave the off-screen buffer incomplete.
+    bool m_rendering = false;
+
+    // Render statistics, so a persistent failure is diagnosable instead of just
+    // appearing as a black view.
+    int m_renderFailures  = 0;
+    int m_renderSuccesses = 0;
+
+    // Coalesces the burst of resize events Qt sends during a layout pass into one
+    // deferred render.
+    bool m_refreshPending = false;
+
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 

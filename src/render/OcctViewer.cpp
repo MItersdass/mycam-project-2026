@@ -137,8 +137,32 @@ void OcctViewer::renderToImage()
     const int ph = std::max(1, static_cast<int>(h * dpr));
 
     Image_AlienPixMap pix;
-    if (!m_impl->view->ToPixMap(pix, pw, ph))
+
+    // ToPixMap can fail transiently: it drives its own Redraw on an off-screen buffer,
+    // and right after a resize, a page switch or a context loss the buffer may not be
+    // ready yet. A single failure used to leave the previous frame on screen - or a
+    // black widget if there had never been a good one. Retrying once covers the
+    // transient case, and the failure is counted so a persistent problem is visible
+    // rather than silent.
+    bool ok = m_impl->view->ToPixMap(pix, pw, ph);
+
+    if (!ok)
+    {
+        m_impl->view->MustBeResized();
+        ok = m_impl->view->ToPixMap(pix, pw, ph);
+    }
+
+    if (!ok)
+    {
+        ++m_renderFailures;
         return;
+    }
+
+    if (pix.SizeX() == 0 || pix.SizeY() == 0 || pix.Data() == nullptr)
+    {
+        ++m_renderFailures;
+        return;
+    }
 
     const QImage img(reinterpret_cast<const uchar*>(pix.Data()),
                      static_cast<int>(pix.SizeX()),
@@ -148,6 +172,7 @@ void OcctViewer::renderToImage()
 
     // Deep copy: the pixmap's buffer belongs to OCCT and is reused next frame.
     m_frame = img.copy();
+    ++m_renderSuccesses;
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +240,17 @@ void OcctViewer::redraw()
     if (!m_impl->initialized || m_impl->view.IsNull())
         return;
 
+    // Guard against re-entry.
+    //
+    // ToPixMap() internally calls Redraw() on its off-screen buffer, and OCCT may post
+    // events that come back here. Without this flag a redraw triggered by the render
+    // itself can leave the buffer half-written - which shows up as an intermittent
+    // black frame.
+    if (m_rendering)
+        return;
+
+    m_rendering = true;
+
     // Keep the OCCT window in step with the widget before every frame, but only when
     // the size actually changed: MustBeResized() rebuilds the viewport and doing it
     // thirty times a second would waste the whole frame budget.
@@ -238,6 +274,9 @@ void OcctViewer::redraw()
     // view->Redraw() is impossible here: there is no native window for OCCT to paint
     // into any more.
     renderToImage();
+
+    m_rendering = false;
+
     update();
 }
 
@@ -255,15 +294,18 @@ void OcctViewer::showEvent(QShowEvent* event)
     // runs after the window manager has mapped it, when the driver can bind safely.
     ensureInitialized();
 
-    if (!m_impl->initialized)
+    // Always render on show, initialised or not.
+    //
+    // A stacked page is hidden and re-shown every time the user switches views, and an
+    // off-screen view produces nothing unless asked. Without the explicit render the
+    // page would come back showing whatever frame was current when it was hidden - or
+    // black if that frame had been cleared.
+    QTimer::singleShot(0, this, [this]()
     {
-        QTimer::singleShot(0, this, [this]()
-        {
+        if (!m_impl->initialized)
             ensureInitialized();
-            if (m_impl->initialized)
-                redraw();
-        });
-    }
+        redraw();
+    });
 }
 
 void OcctViewer::paintEvent(QPaintEvent* event)
@@ -272,28 +314,35 @@ void OcctViewer::paintEvent(QPaintEvent* event)
 
     QPainter p(this);
 
-    // First paint: the widget now has a size, so the OCCT context can be created and
-    // a frame produced.
+    // Never rasterise from inside a paint event.
+    //
+    // ToPixMap drives an OCCT Redraw on an off-screen buffer, and doing that while Qt
+    // is mid-paint can produce an empty buffer or re-enter this function - which is the
+    // intermittent black view. Frames are produced by redraw() (on a timer, on input
+    // and after a resize); this function only blits whatever is current.
+    //
+    // The one exception is the first paint, where there is no frame at all yet: the
+    // widget now has a size, so the context can be created and a frame requested for
+    // the next cycle.
     if (!m_impl->initialized)
     {
         p.fillRect(rect(), QColor(0x1c, 0x1e, 0x22));
         ensureInitialized();
 
-        if (m_impl->initialized && m_frame.isNull())
-            renderToImage();
-
-        if (!m_frame.isNull())
-            p.drawImage(rect(), m_frame);
-
+        if (m_impl->initialized)
+        {
+            // Defer: producing the frame here would render inside the paint event.
+            QTimer::singleShot(0, this, [this]() { redraw(); });
+        }
         return;
     }
 
     if (m_frame.isNull())
-        renderToImage();
-
-    if (m_frame.isNull())
     {
+        // The view exists but has produced no frame yet; ask for one and paint the
+        // background for this cycle.
         p.fillRect(rect(), QColor(0x1c, 0x1e, 0x22));
+        QTimer::singleShot(0, this, [this]() { redraw(); });
         return;
     }
 
@@ -330,7 +379,22 @@ void OcctViewer::resizeEvent(QResizeEvent* event)
     if (!m_impl->view.IsNull())
     {
         m_impl->view->MustBeResized();
-        m_impl->view->Redraw();
+    }
+
+    // Re-render at the new size once Qt has finished laying out.
+    //
+    // Resizing during a layout pass is a bad moment to drive an off-screen render: the
+    // widget can be resized several times in a row, and rendering each time wastes the
+    // frame budget and can catch OCCT mid-resize. Deferring coalesces the burst into a
+    // single frame at the final size.
+    if (!m_refreshPending)
+    {
+        m_refreshPending = true;
+        QTimer::singleShot(0, this, [this]()
+        {
+            m_refreshPending = false;
+            redraw();
+        });
     }
 }
 
