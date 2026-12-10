@@ -208,7 +208,15 @@ bool saveToolFile(const std::string&      path,
     namespace fs = std::filesystem;
 
     std::error_code ec;
-    const fs::path p(path);
+
+    // Treat `path` as UTF-8 and hand the result to the file system as a wide path.
+    //
+    // On Windows std::string is the ANSI code page, so a tool named "Ø6 三刃铝用" arrives
+    // here as UTF-8 bytes that ofstream interprets in GBK - the file gets a mangled name,
+    // or the open simply fails. fs::u8path decodes the bytes properly and the conversion
+    // to a filesystem::path keeps the name intact all the way to CreateFileW.
+    const fs::path p = fs::u8path(path);
+
     if (p.has_parent_path())
         fs::create_directories(p.parent_path(), ec);
 
@@ -235,7 +243,8 @@ bool saveToolFile(const std::string&      path,
 
 ToolLoadResult loadToolFile(const std::string& path)
 {
-    std::ifstream in(path, std::ios::binary);
+    // UTF-8 path, same reasoning as saveToolFile().
+    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
     if (!in)
     {
         ToolLoadResult res;
@@ -301,7 +310,8 @@ std::vector<ToolLibraryEntry> listTools(const std::string&        directory,
     if (!fs::exists(directory, ec))
         return out;
 
-    for (const fs::directory_entry& de : fs::directory_iterator(directory, ec))
+    for (const fs::directory_entry& de :
+             fs::directory_iterator(fs::u8path(directory), ec))
     {
         if (ec)
             break;
@@ -313,7 +323,8 @@ std::vector<ToolLibraryEntry> listTools(const std::string&        directory,
         if (ext != ".tool" && ext != ".ini" && ext != ".txt")
             continue;
 
-        const ToolLoadResult r = loadToolFile(de.path().string());
+        // u8string: the name may contain Chinese, and .string() would give ANSI bytes.
+        const ToolLoadResult r = loadToolFile(de.path().u8string());
         if (r.ok)
         {
             out.push_back(r.entry);
@@ -329,6 +340,63 @@ std::vector<ToolLibraryEntry> listTools(const std::string&        directory,
               { return a.name < b.name; });
 
     return out;
+}
+
+std::vector<ToolLibraryEntry> starterTools()
+{
+    // A handful of common cutters at conservative aluminium settings.
+    //
+    // An empty library on first run is a dead end: the combo box says "刀具库为空" and
+    // there is nothing to apply, so the feature looks broken before it has been used. These
+    // entries give the user something to apply, adjust and learn the pattern from. They are
+    // written once, on first run, and are ordinary files afterwards - editable and
+    // deletable like any other.
+    std::vector<ToolLibraryEntry> tools;
+
+    auto add = [&tools](const std::string& name, int number, double dia,
+                        double rpm, double feed, double plunge, const char* note)
+    {
+        ToolLibraryEntry e;
+        e.name         = name;
+        e.number       = number;
+        e.diameter     = dia;
+        e.spindleSpeed = rpm;
+        e.feedRate     = feed;
+        e.plungeFeed   = plunge;
+        e.note         = note;
+        tools.push_back(e);
+    };
+
+    add("Ø3.5 钻头（铝）", 2, 3.5, 3000.0, 100.0, 100.0, "HSS 钻头，通孔超钻 2mm");
+    add("Ø2 清角刀（铝）", 3, 2.0, 9000.0, 150.0, 60.0, "两刃，清拐角残料");
+    add("Ø6 三刃铝用",     1, 6.0, 6000.0, 500.0, 200.0, "carbide 3-flute，铝");
+    add("Ø8 三刃铝用",     1, 8.0, 5000.0, 600.0, 240.0, "carbide 3-flute，铝");
+    add("Ø6 四刃钢用",     4, 6.0, 2400.0, 180.0, 72.0, "HSS 4-flute，软钢");
+
+    return tools;
+}
+
+bool writeTools(const std::string&                     directory,
+                const std::vector<ToolLibraryEntry>&   tools,
+                std::vector<std::string>*              errors)
+{
+    bool allOk = true;
+
+    for (const ToolLibraryEntry& t : tools)
+    {
+        const std::string path =
+            directory + "/" + sanitizeToolName(t.name) + ".tool";
+
+        std::string err;
+        if (!saveToolFile(path, t, &err))
+        {
+            allOk = false;
+            if (errors)
+                errors->push_back(err);
+        }
+    }
+
+    return allOk;
 }
 
 } // namespace cam

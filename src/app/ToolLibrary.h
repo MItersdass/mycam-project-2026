@@ -72,4 +72,14 @@ std::string sanitizeToolName(const std::string& name);
 std::vector<ToolLibraryEntry> listTools(const std::string& directory,
                                         std::vector<std::string>* warnings);
 
+// A handful of common cutters at conservative aluminium settings, used to seed an empty
+// library on first run so the feature has something to work with.
+std::vector<ToolLibraryEntry> starterTools();
+
+// Writes every entry into `directory`, one file each. Returns false if any failed, with
+// the reasons in `errors`.
+bool writeTools(const std::string&                   directory,
+                const std::vector<ToolLibraryEntry>& tools,
+                std::vector<std::string>*            errors);
+
 } // namespace cam

@@ -1,4 +1,4 @@
-#include "app/MainWindow.h"
+﻿#include "app/MainWindow.h"
 #include "app/ToolLibrary.h"
 
 #include <QAction>
@@ -574,25 +574,38 @@ void MainWindow::buildUi()
         // Apply a saved cutter to the selected row in one click. Without this the same six
         // numbers have to be retyped for every operation using that tool, and the mistake
         // that matters - aluminium speeds on a steel part - is one slipped digit away.
-        auto* toolRow = new QHBoxLayout();
-        toolRow->setSpacing(4);
+        // Two rows rather than one: the parameter panel is about 330 px wide, and a
+        // label, a combo box and two buttons on one line pushed "存为刀具" past the right
+        // edge, where it could not be clicked.
+        {
+            auto* labelRow = new QHBoxLayout();
+            labelRow->setSpacing(4);
 
-        m_toolLibBox = new QComboBox(box);
-        guardWheel(m_toolLibBox);
-        m_toolLibBox->setToolTip(QStringLiteral("从刀具库选择，点「应用」填入当前工序"));
+            auto* libLabel = new QLabel(QStringLiteral("刀具库"), box);
+            m_toolLibBox = new QComboBox(box);
+            guardWheel(m_toolLibBox);
+            m_toolLibBox->setToolTip(QStringLiteral("选择刀具后点「应用到当前工序」"));
 
-        m_toolLibApply = new QToolButton(box);
-        m_toolLibApply->setText(QStringLiteral("应用"));
+            labelRow->addWidget(libLabel);
+            labelRow->addWidget(m_toolLibBox, 1);
+            vbox->addLayout(labelRow);
 
-        m_toolLibSave = new QToolButton(box);
-        m_toolLibSave->setText(QStringLiteral("存为刀具"));
-        m_toolLibSave->setToolTip(QStringLiteral("把当前工序的刀具参数存进刀具库"));
+            auto* btnRow = new QHBoxLayout();
+            btnRow->setSpacing(4);
 
-        toolRow->addWidget(new QLabel(QStringLiteral("刀具库"), box));
-        toolRow->addWidget(m_toolLibBox, 1);
-        toolRow->addWidget(m_toolLibApply);
-        toolRow->addWidget(m_toolLibSave);
-        vbox->addLayout(toolRow);
+            m_toolLibApply = new QToolButton(box);
+            m_toolLibApply->setText(QStringLiteral("应用到当前工序"));
+            m_toolLibApply->setToolTip(QStringLiteral("把选中的刀具参数填入当前选中的工序"));
+
+            m_toolLibSave = new QToolButton(box);
+            m_toolLibSave->setText(QStringLiteral("存为刀具"));
+            m_toolLibSave->setToolTip(
+                QStringLiteral("把当前工序的刀号/直径/转速/进给存进刀具库"));
+
+            btnRow->addWidget(m_toolLibApply, 1);
+            btnRow->addWidget(m_toolLibSave, 1);
+            vbox->addLayout(btnRow);
+        }
 
         auto* hint = new QLabel(
             QStringLiteral("按从上到下的顺序执行，自动插入换刀。\n"
@@ -1709,9 +1722,25 @@ void MainWindow::reloadToolLibrary()
     if (!m_toolLibBox)
         return;
 
+    const std::string dir = toolDir();
+
+    // Seed the library the first time it does not exist.
+    //
+    // A new install showing "刀具库为空" with a dead Apply button reads as a broken
+    // feature. Writing a few common cutters on first use gives the user something to
+    // apply straight away; they are ordinary files afterwards, editable and deletable.
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(dir, ec))
+        {
+            std::vector<std::string> seedErrors;
+            writeTools(dir, starterTools(), &seedErrors);
+        }
+    }
+
     std::vector<std::string> warnings;
     const std::vector<ToolLibraryEntry> tools =
-        listTools(toolDir(), &warnings);
+        listTools(dir, &warnings);
 
     m_toolLibBox->blockSignals(true);
     m_toolLibBox->clear();
