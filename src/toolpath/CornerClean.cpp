@@ -122,55 +122,100 @@ CornerCleanResult generateCornerClean(const LeftoverReport&    leftover,
         return out;
     }
 
-    // Nearest-neighbour ordering: the regions are scattered corners, and visiting them in
-    // declaration order would cross the part between each pair.
+    // Order the regions by ANGLE around the pocket centre, then break ties by distance.
+    //
+    // Nearest-neighbour was tried first and is the obvious choice, but it has a failure mode
+    // that shows up on exactly this shape: greedy hopping around the left corners, then a
+    // forced jump to the right ones - 69 mm across the part on the 79x47 test piece, with
+    // 56 other moves over 10 mm. The cutter spends most of the pass dragging at depth
+    // through air.
+    //
+    // Corner material always sits around the PERIMETER of the pocket, so visiting regions
+    // in angular order sweeps the wall once and the jumps between neighbouring corners are
+    // a few millimetres regardless of how many regions there are.
     std::vector<Contour> ordered;
     ordered.reserve(loops.size());
 
-    std::vector<bool> used(loops.size(), false);
-    Point2 cursor = loops.front().front();
-
-    for (std::size_t n = 0; n < loops.size(); ++n)
     {
-        std::size_t best = 0;
-        double bestDist = 1e18;
-
-        for (std::size_t i = 0; i < loops.size(); ++i)
+        // Centre of the material these regions belong to.
+        Point2 centre{0.0, 0.0};
+        for (const Contour& loop : loops)
         {
-            if (used[i])
+            for (const Point2& p : loop)
+            {
+                centre.x += p.x;
+                centre.y += p.y;
+            }
+        }
+
+        std::size_t totalPoints = 0;
+        for (const Contour& loop : loops)
+            totalPoints += loop.size();
+
+        if (totalPoints > 0)
+        {
+            centre.x /= static_cast<double>(totalPoints);
+            centre.y /= static_cast<double>(totalPoints);
+        }
+
+        struct Keyed
+        {
+            double  angle = 0.0;
+            double  radius = 0.0;
+            bool    central = false;
+            Contour loop;
+        };
+
+        std::vector<Keyed> keyed;
+        keyed.reserve(loops.size());
+
+        // A region this close to the centre is not a corner at all - it is the middle of
+        // the pocket, where the roughing pass left a band. Sorting by angle would place it
+        // between two wall corners and force a long diagonal to reach it; it is handled
+        // first instead, while the tool is still near the middle.
+        double maxRadius = 0.0;
+
+        for (const Contour& loop : loops)
+        {
+            if (loop.empty())
                 continue;
 
-            for (const Point2& p : loops[i])
+            double sumX = 0.0, sumY = 0.0;
+            for (const Point2& p : loop)
             {
-                const double d = length(p - cursor);
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = i;
-                }
+                sumX += p.x;
+                sumY += p.y;
             }
+            sumX /= static_cast<double>(loop.size());
+            sumY /= static_cast<double>(loop.size());
+
+            Keyed k;
+            k.loop    = loop;
+            k.angle   = std::atan2(sumY - centre.y, sumX - centre.x);
+            k.radius  = std::hypot(sumX - centre.x, sumY - centre.y);
+            maxRadius = std::max(maxRadius, k.radius);
+            keyed.push_back(std::move(k));
         }
 
-        used[best] = true;
+        for (Keyed& k : keyed)
+            k.central = (maxRadius > 1e-9) && (k.radius < maxRadius * 0.35);
 
-        // Rotate so it starts nearest the cursor.
-        Contour c = loops[best];
-        std::size_t bi = 0;
-        double bd = 1e18;
-        for (std::size_t i = 0; i < c.size(); ++i)
-        {
-            const double d = length(c[i] - cursor);
-            if (d < bd)
-            {
-                bd = d;
-                bi = i;
-            }
-        }
-        if (bi != 0)
-            std::rotate(c.begin(), c.begin() + static_cast<std::ptrdiff_t>(bi), c.end());
+        std::sort(keyed.begin(), keyed.end(),
+                  [](const Keyed& a, const Keyed& b)
+                  {
+                      // Central regions first.
+                      if (a.central != b.central)
+                          return a.central;
 
-        cursor = c.front();
-        ordered.push_back(std::move(c));
+                      // Then around the wall. Same angle: farther out first, so the pass
+                      // works inward.
+                      if (std::fabs(a.angle - b.angle) < 1e-9)
+                          return a.radius > b.radius;
+                      return a.angle < b.angle;
+                  });
+
+        for (Keyed& k : keyed)
+            ordered.push_back(std::move(k.loop));
     }
 
     // ---- emit ----
@@ -181,21 +226,26 @@ CornerCleanResult generateCornerClean(const LeftoverReport&    leftover,
 
     double longest = 0.0;
 
-    // One plunge and one retract per LEVEL, not per region.
+    // Stay at depth between regions when they are CLOSE, retract and reposition when they are
+    // not.
     //
-    // Each region used to be reached from the clearance plane: rapid down, plunge, trace,
-    // retract. On the 79x47 test part that is 51 regions at 8 levels - over 400 descents
-    // and 400 ascents for a pass whose whole job is a handful of light cuts in the corners.
-    // The resulting program ran to about 10000 lines, most of it vertical travel.
+    // Staying at depth one plunge per level is much shorter than descending to every region:
+    // on the 79x47 test part the old way was 51 descents at 8 levels and a ~10000 line
+    // program, most of it vertical travel. But it is only correct while the ground between
+    // two regions has actually been cleared, and the ordering cannot guarantee that for
+    // every pair - measured on this part the longest hop was 27 mm straight across the
+    // middle.
     //
-    // Staying at depth between regions is correct here because the material between them
-    // is already cleared: every region was found by measuring the roughing pass, so the
-    // cutter only crosses ground the big tool has been over. The traverse is marked as a
-    // cutting move for the same reason - it removes nothing, but it must not be emitted as
-    // G00, which would lift the tool at every block.
+    // So the rule is physical rather than geometric: hop in depth when the next region is
+    // within a couple of tool diameters, which is inside cleared ground in practice, and
+    // otherwise lift, rapid over and come down again. That keeps the program short for the
+    // common case and never drags the cutter through untouched material.
+    const double hopLimit = tool.diameter * 3.0;
+
     for (double z : levels)
     {
-        bool atDepth = false;
+        bool   atDepth = false;
+        Point2 lastPos{0.0, 0.0};
 
         for (const Contour& loop : ordered)
         {
@@ -204,16 +254,20 @@ CornerCleanResult generateCornerClean(const LeftoverReport&    leftover,
 
             const Point2 start = loop.front();
 
-            if (!atDepth)
+            const bool closeEnough = atDepth && length(start - lastPos) <= hopLimit;
+
+            if (!closeEnough)
             {
-                // First region of this level: come down from the clearance plane.
+                if (atDepth)
+                    add(lastPos.x, lastPos.y, rapidZ, Motion::Rapid);   // lift
+
                 add(start.x, start.y, rapidZ, Motion::Rapid);
                 add(start.x, start.y, z, Motion::Plunge);
                 atDepth = true;
             }
             else
             {
-                // Between regions at the same depth.
+                // Short hop at depth, through ground the roughing pass cleared.
                 add(start.x, start.y, z, Motion::Cut);
             }
 
@@ -222,6 +276,7 @@ CornerCleanResult generateCornerClean(const LeftoverReport&    leftover,
 
             add(start.x, start.y, z, Motion::Cut);   // close the loop
 
+            lastPos = start;
             longest = std::max(longest, polygonLength(loop));
         }
 

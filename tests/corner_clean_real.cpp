@@ -203,6 +203,39 @@ int main()
         check(std::fabs(lowest - mp.finalZ) < 1e-6, "the pass reaches the final depth");
     }
 
+    // =====================================================================
+    // 7. no cutting move crosses the part
+    // =====================================================================
+    //
+    // Regions were visited with a greedy nearest-neighbour walk, which on this shape hopped
+    // around the left corners and then jumped to the right ones: 69 mm at depth through
+    // material, and 56 other moves over 10 mm. The pass now orders by angle and lifts when
+    // the next region is more than a few tool diameters away.
+    std::printf("\n[7] the pass never drags across the part\n");
+    {
+        double longest = 0.0;
+        int over10 = 0;
+
+        for (std::size_t i = 1; i < cr.path.size(); ++i)
+        {
+            if (cr.path[i].motion != Motion::Cut || cr.path[i - 1].motion != Motion::Cut)
+                continue;
+
+            const double dx = cr.path[i].pos.x - cr.path[i - 1].pos.x;
+            const double dy = cr.path[i].pos.y - cr.path[i - 1].pos.y;
+            const double d = std::sqrt(dx * dx + dy * dy);
+
+            longest = std::max(longest, d);
+            if (d > 10.0)
+                ++over10;
+        }
+
+        std::printf("    longest cutting move: %.2f mm, over 10 mm: %d\n", longest, over10);
+
+        check(longest < 10.0, "no cutting move is longer than 10 mm");
+        check(over10 == 0, "nothing resembles a traverse across the part");
+    }
+
     std::printf("\nresult: %s (%d failures)\n",
                 g_failures == 0 ? "ALL PASSED" : "FAILURES", g_failures);
 
