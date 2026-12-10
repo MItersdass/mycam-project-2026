@@ -54,6 +54,7 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/gcode/Program.cpp
     ${PROJECT_ROOT}/src/app/PresetStore.cpp
     ${PROJECT_ROOT}/src/app/OperationItem.cpp
+    ${PROJECT_ROOT}/src/app/ToolLibrary.cpp
 )
 
 set(CORE_DEFINITIONS "")
@@ -175,6 +176,12 @@ cam_setup_target(program_three_test)
 add_executable(operation_list_test operation_list_test.cpp ${CORE_SOURCES})
 cam_setup_target(operation_list_test)
 
+# ---------------------------------------------------------------------------
+# 15. Tool library: round trip, name sanitising, damaged files
+# ---------------------------------------------------------------------------
+add_executable(tool_library_test tool_library_test.cpp ${CORE_SOURCES})
+cam_setup_target(tool_library_test)
+
 # Informational dump of concentric offsets (always exit 0).
 add_executable(offset_debug offset_debug.cpp ${CORE_SOURCES})
 cam_setup_target(offset_debug)
@@ -215,3 +222,4 @@ add_test(NAME pocket_path_test COMMAND pocket_path_test)
 add_test(NAME corner_clean_real COMMAND corner_clean_real)
 add_test(NAME program_three_test COMMAND program_three_test)
 add_test(NAME operation_list_test COMMAND operation_list_test)
+add_test(NAME tool_library_test COMMAND tool_library_test)

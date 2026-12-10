@@ -1,4 +1,5 @@
 #include "app/MainWindow.h"
+#include "app/ToolLibrary.h"
 
 #include <QAction>
 #include <QApplication>
@@ -7,6 +8,7 @@
 #include <QMoveEvent>
 #include <QResizeEvent>
 #include <algorithm>
+#include <filesystem>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -567,6 +569,31 @@ void MainWindow::buildUi()
         }
         vbox->addWidget(m_opEditor);
 
+        // ---- tool library ----
+        //
+        // Apply a saved cutter to the selected row in one click. Without this the same six
+        // numbers have to be retyped for every operation using that tool, and the mistake
+        // that matters - aluminium speeds on a steel part - is one slipped digit away.
+        auto* toolRow = new QHBoxLayout();
+        toolRow->setSpacing(4);
+
+        m_toolLibBox = new QComboBox(box);
+        guardWheel(m_toolLibBox);
+        m_toolLibBox->setToolTip(QStringLiteral("从刀具库选择，点「应用」填入当前工序"));
+
+        m_toolLibApply = new QToolButton(box);
+        m_toolLibApply->setText(QStringLiteral("应用"));
+
+        m_toolLibSave = new QToolButton(box);
+        m_toolLibSave->setText(QStringLiteral("存为刀具"));
+        m_toolLibSave->setToolTip(QStringLiteral("把当前工序的刀具参数存进刀具库"));
+
+        toolRow->addWidget(new QLabel(QStringLiteral("刀具库"), box));
+        toolRow->addWidget(m_toolLibBox, 1);
+        toolRow->addWidget(m_toolLibApply);
+        toolRow->addWidget(m_toolLibSave);
+        vbox->addLayout(toolRow);
+
         auto* hint = new QLabel(
             QStringLiteral("按从上到下的顺序执行，自动插入换刀。\n"
                            "清角必须排在挖腔之后。"),
@@ -580,6 +607,13 @@ void MainWindow::buildUi()
         {
             loadOperationEditor(row);
         });
+
+        connect(m_toolLibApply, &QToolButton::clicked, this,
+                [this]() { applySelectedTool(); });
+        connect(m_toolLibSave, &QToolButton::clicked, this,
+                [this]() { saveCurrentToolToLibrary(); });
+
+        reloadToolLibrary();
 
         // Any edit is written straight through to the model, then the row text is
         // refreshed so the summary always matches what the operation will do.
@@ -1654,6 +1688,150 @@ void MainWindow::findInGCode(const QString& text, bool forward)
 }
 
 // ---------------------------------------------------------------------------
+// Tool library
+// ---------------------------------------------------------------------------
+namespace {
+// %APPDATA%\MyCAM\MyCAM\tools on Windows.
+//
+// Resolved here rather than inside ToolLibrary.cpp so that file stays independent of Qt:
+// the format can then be tested without a QApplication, which is what the test suite does.
+std::string toolDir()
+{
+    const QString base =
+        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString home = QDir::homePath() + QStringLiteral("/.mycam");
+    return ((base.isEmpty() ? home : base) + QStringLiteral("/tools")).toStdString();
+}
+} // namespace
+
+void MainWindow::reloadToolLibrary()
+{
+    if (!m_toolLibBox)
+        return;
+
+    std::vector<std::string> warnings;
+    const std::vector<ToolLibraryEntry> tools =
+        listTools(toolDir(), &warnings);
+
+    m_toolLibBox->blockSignals(true);
+    m_toolLibBox->clear();
+
+    if (tools.empty())
+    {
+        m_toolLibBox->addItem(QStringLiteral("（刀具库为空）"), -1);
+        m_toolLibApply->setEnabled(false);
+    }
+    else
+    {
+        for (const ToolLibraryEntry& t : tools)
+        {
+            m_toolLibBox->addItem(
+                QStringLiteral("%1 · Ø%2 T%3")
+                    .arg(utf8ToQString(t.name))
+                    .arg(t.diameter, 0, 'f', 2)
+                    .arg(t.number));
+        }
+        m_toolLibApply->setEnabled(true);
+    }
+
+    m_toolLibBox->blockSignals(false);
+
+    for (const std::string& w : warnings)
+        statusBar()->showMessage(QStringLiteral("刀具库：%1").arg(utf8ToQString(w)), 6000);
+}
+
+void MainWindow::applySelectedTool()
+{
+    const int row = m_opsList ? m_opsList->currentRow() : -1;
+    if (row < 0)
+        return;
+
+    const QString name = m_toolLibBox->currentText();
+    if (name.isEmpty())
+        return;
+
+    std::vector<std::string> warnings;
+    const std::vector<ToolLibraryEntry> tools =
+        listTools(toolDir(), &warnings);
+
+    const int idx = m_toolLibBox->currentIndex();
+    if (idx < 0 || idx >= static_cast<int>(tools.size()))
+        return;
+
+    const ToolLibraryEntry& t = tools[static_cast<std::size_t>(idx)];
+
+    OperationItem& op = m_operations[static_cast<std::size_t>(row)];
+    op.toolNumber   = t.number;
+    op.diameter     = t.diameter;
+    op.spindleSpeed = t.spindleSpeed;
+    op.feedRate     = t.feedRate;
+    op.plungeFeed   = t.plungeFeed;
+
+    refreshOperationList();
+    loadOperationEditor(row);
+
+    statusBar()->showMessage(
+        QStringLiteral("已应用刀具 %1（Ø%2 T%3）")
+            .arg(utf8ToQString(t.name))
+            .arg(t.diameter, 0, 'f', 2)
+            .arg(t.number),
+        4000);
+}
+
+void MainWindow::saveCurrentToolToLibrary()
+{
+    const int row = m_opsList ? m_opsList->currentRow() : -1;
+    if (row < 0)
+        return;
+
+    const OperationItem& op = m_operations[static_cast<std::size_t>(row)];
+
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        this, QStringLiteral("存为刀具"),
+        QStringLiteral("刀具名称（例如「Ø6 三刃铝用」）："),
+        QLineEdit::Normal,
+        QStringLiteral("Ø%1 T%2").arg(op.diameter, 0, 'f', 2).arg(op.toolNumber),
+        &ok);
+
+    if (!ok || name.trimmed().isEmpty())
+        return;
+
+    ToolLibraryEntry entry;
+    entry.name         = name.trimmed().toUtf8().toStdString();
+    entry.number       = op.toolNumber;
+    entry.diameter     = op.diameter;
+    entry.spindleSpeed = op.spindleSpeed;
+    entry.feedRate     = op.feedRate;
+    entry.plungeFeed   = op.plungeFeed;
+
+    const std::filesystem::path path =
+        std::filesystem::path(toolDir()) /
+        (sanitizeToolName(entry.name) + ".tool");
+
+    std::string error;
+    if (!saveToolFile(path.string(), entry, &error))
+    {
+        QMessageBox::warning(this, QStringLiteral("保存失败"),
+                             utf8ToQString(error));
+        return;
+    }
+
+    reloadToolLibrary();
+
+    // Select the entry just written, so "save then apply" works without hunting for it.
+    const int at = m_toolLibBox->findText(
+        QStringLiteral("%1 · Ø%2 T%3")
+            .arg(utf8ToQString(entry.name))
+            .arg(entry.diameter, 0, 'f', 2)
+            .arg(entry.number));
+    if (at >= 0)
+        m_toolLibBox->setCurrentIndex(at);
+
+    statusBar()->showMessage(
+        QStringLiteral("已存入刀具库：%1").arg(name), 4000);
+}
+
 // ---------------------------------------------------------------------------
 // Editable operation list
 // ---------------------------------------------------------------------------

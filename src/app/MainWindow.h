@@ -225,6 +225,18 @@ private:
 
     std::vector<OperationItem> m_operations;
 
+    // ---- tool library ----
+    QComboBox*      m_toolLibBox   = nullptr;
+    QToolButton*    m_toolLibApply = nullptr;
+    QToolButton*    m_toolLibSave  = nullptr;
+
+    // Re-reads the library directory into the combo box.
+    void reloadToolLibrary();
+    // Copies the selected library entry into the selected operation.
+    void applySelectedTool();
+    // Prompts for a name and writes the selected operation's tool into the library.
+    void saveCurrentToolToLibrary();
+
     // True while the panes hold a program built from the operation list, so automatic
     // regeneration does not replace it with a single-operation toolpath.
     bool m_gcodeMultiOperation = false;

@@ -192,6 +192,8 @@ list(APPEND APP_SOURCES
     src/app/OperationItem.cpp
     src/app/OperationItem.h
     src/app/PresetStore.cpp
+    src/app/ToolLibrary.cpp
+    src/app/ToolLibrary.h
     src/app/PresetStore.h
 )
 
