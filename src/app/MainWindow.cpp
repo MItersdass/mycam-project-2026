@@ -1,4 +1,4 @@
-﻿#include "app/MainWindow.h"
+#include "app/MainWindow.h"
 #include "app/ToolLibrary.h"
 
 #include <QAction>
@@ -127,11 +127,17 @@ void guardWheel(QWidget* w)
         spin->setCorrectionMode(QAbstractSpinBox::CorrectToNearestValue);
     }
 
-    // A fixed height keeps the two step buttons from being clipped, and a maximum
-    // width stops the form layout from stretching the field until its buttons sit on
-    // the panel's edge.
+    // A fixed height keeps the two step buttons from being clipped.
+    //
+    // The maximum width that used to be set here was there to stop a form layout from
+    // stretching a field until its buttons sat on the panel's edge. With the panel now able
+    // to scroll horizontally and to be dragged wider, a hard cap only means the fields stay
+    // narrow when there is room to spare - so the cap is gone and a minimum keeps them
+    // usable when the panel is squeezed.
+    if (w->minimumWidth() <= 0)
+        w->setMinimumWidth(120);
+
     w->setFixedHeight(28);
-    w->setMaximumWidth(220);
 }
 
 QDoubleSpinBox* makeDoubleSpin(QWidget* parent, double min, double max,
@@ -445,17 +451,23 @@ void MainWindow::buildUi()
     }
 
     // Buttons
+    // Two rows of two: four buttons of this length do not fit the parameter panel at any
+    // sane width, and the layout used to push the last one outside it.
     auto* btnRow = new QHBoxLayout();
-    auto* btnGen    = new QPushButton(QStringLiteral("生成刀路 && G 代码"), paramPanel);
+    auto* btnGen    = new QPushButton(QStringLiteral("生成刀路 & G 代码"), paramPanel);
     auto* btnSave   = new QPushButton(QStringLiteral("保存 G 代码"), paramPanel);
     auto* btnRect   = new QPushButton(QStringLiteral("重置为矩形"), paramPanel);
     auto* btnCheck  = new QPushButton(QStringLiteral("校验 G 代码"), paramPanel);
     btnGen->setDefault(true);
+
     btnRow->addWidget(btnGen);
     btnRow->addWidget(btnSave);
-    btnRow->addWidget(btnCheck);
-    btnRow->addWidget(btnRect);
     paramLayout->addLayout(btnRow);
+
+    auto* btnRow2 = new QHBoxLayout();
+    btnRow2->addWidget(btnCheck);
+    btnRow2->addWidget(btnRect);
+    paramLayout->addLayout(btnRow2);
 
     // Open the separate 3D window.
     {
@@ -788,9 +800,19 @@ void MainWindow::buildUi()
     auto* paramScroll = new QScrollArea(this);
     paramScroll->setWidget(paramPanel);
     paramScroll->setWidgetResizable(true);
-    paramScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    // Horizontal scrolling ON, and a generous maximum width.
+    //
+    // The panel used to be capped at 380 px with the horizontal bar disabled, which does
+    // not make the content fit - it makes whatever overflows disappear past the right
+    // edge. Buttons in the preset row and the generate row were simply not reachable.
+    //
+    // Keeping the bar available means a narrow window degrades to "scroll a little"
+    // instead of "some controls are gone", and raising the cap lets the user drag the
+    // splitter wider when they would rather see everything at once.
+    paramScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     paramScroll->setMinimumWidth(300);
-    paramScroll->setMaximumWidth(380);
+    paramScroll->setMaximumWidth(QWIDGETSIZE_MAX);
 
     // ---- centre: 2D preview + 3D view in tabs ----
     m_preview = new ContourPreview(this);
@@ -1049,7 +1071,9 @@ void MainWindow::buildUi()
     splitter->setStretchFactor(1, 1);
     splitter->setStretchFactor(2, 1);
     splitter->setChildrenCollapsible(false);
-    splitter->setSizes({330, 480, 420});
+    // A wider initial panel: the operation list, its editor and the tool library all live
+    // here, and 330 px cut the buttons off.
+    splitter->setSizes({400, 460, 400});
 
     setCentralWidget(splitter);
     statusBar()->showMessage(QStringLiteral("就绪"));
