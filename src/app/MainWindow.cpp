@@ -1032,6 +1032,8 @@ void MainWindow::buildUi()
                 if (on)
                 {
                     m_gcodeEditBtn->setText(QStringLiteral("编辑中…"));
+                    m_gcode->setStyleSheet(
+                        QStringLiteral("QPlainTextEdit { background:#fff8e7; }"));
                     m_gcode->setFocus();
                     statusBar()->showMessage(
                         QStringLiteral("G 代码已解锁，可以直接修改。改完请点「校验 G 代码」。"),
@@ -1040,30 +1042,36 @@ void MainWindow::buildUi()
                 else
                 {
                     m_gcodeEditBtn->setText(QStringLiteral("编辑"));
+                    m_gcode->setStyleSheet(QString());
                 }
             });
 
-            // Any edit made while unlocked marks the text as hand-modified.
-            //
-            // The flag is what distinguishes "the generator produced this" from "someone
-            // typed in this", and it decides how the validation result should be read:
-            // after an edit a round-trip difference is the expected outcome, not a bug.
-            connect(m_gcode, &QPlainTextEdit::textChanged, this, [this]()
-            {
-                if (m_gcode->isReadOnly())
-                    return;      // programmatic setPlainText
-
-                m_gcodeEdited = true;
-
-                if (m_gcodeEditedLabel)
-                    m_gcodeEditedLabel->setText(
-                        QStringLiteral("✎ 已手动修改，与刀路不再保证一致"));
-            });
         }
         gv->addWidget(topRow);
 
-        m_gcode = new QPlainTextEdit(gcodeBox);
-        gv->addWidget(m_gcode, 1);
+    m_gcode = new QPlainTextEdit(gcodeBox);
+    gv->addWidget(m_gcode, 1);
+
+    // Any edit made while unlocked marks the text as hand-modified.
+    //
+    // The flag distinguishes "the generator produced this" from "someone typed in this",
+    // and it decides how the validation result is read: after an edit a round-trip
+    // difference is the expected outcome, not a bug.
+    //
+    // Connected AFTER the widget exists. The earlier attempt hooked the signal while
+    // m_gcode was still null, and connect() against a null sender fails silently - the
+    // marker simply never appeared.
+    connect(m_gcode, &QPlainTextEdit::textChanged, this, [this]()
+    {
+        if (m_gcode->isReadOnly())
+            return;      // programmatic setPlainText
+
+        m_gcodeEdited = true;
+
+        if (m_gcodeEditedLabel)
+            m_gcodeEditedLabel->setText(
+                QStringLiteral("✎ 已手动修改，与刀路不再保证一致"));
+    });
 
         connect(m_findEdit, &QLineEdit::textChanged, this, [this](const QString& t)
         {
@@ -2099,7 +2107,30 @@ void MainWindow::clearGCodeFollow()
 // ---------------------------------------------------------------------------
 void MainWindow::loadPlayback(const AnnotatedToolpath& path)
 {
-    m_lastAnnotatedPath = path;
+    // The writer ends every program with a retract to the clearance plane, and that move
+    // is in the file. The toolpath it came from does not contain it, so a round-trip
+    // comparison would report one extra point. Appending it here keeps the two sequences
+    // point-for-point comparable.
+    AnnotatedToolpath comparable = path;
+
+    // Multi-operation programs already carry the retract in their preview (buildProgram
+    // appends one per operation), so this only fills the gap for the single-operation
+    // path builders. The Z test makes it idempotent either way.
+    if (!comparable.empty())
+    {
+        const MachiningParams mp = currentParams();
+
+        if (std::fabs(comparable.back().pos.z - mp.safeZ) > 1e-6)
+        {
+            PathPoint retract;
+            retract.pos    = comparable.back().pos;
+            retract.pos.z  = mp.safeZ;
+            retract.motion = Motion::Rapid;
+            comparable.push_back(retract);
+        }
+    }
+
+    m_lastAnnotatedPath = comparable;
     m_playback.setPath(path);
 
     if (!m_playTimer->isActive())
@@ -3163,7 +3194,10 @@ void MainWindow::markGCodeGenerated()
         m_gcodeEditBtn->setChecked(false);
 
     if (m_gcode)
+    {
         m_gcode->setReadOnly(true);
+        m_gcode->setStyleSheet(QString());
+    }
 }
 
 
