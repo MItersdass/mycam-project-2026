@@ -3271,6 +3271,41 @@ void MainWindow::onValidate()
             result.ok = false;
     }
 
+    // A hand-edited program that no longer matches the path: report the difference
+    // PROMINENTLY, before the "grammar is fine" branch can claim all is well.
+    //
+    // Printing "校验通过" in green while the file differs by 2 mm would be exactly the
+    // reassuring lie this check exists to prevent.
+    if (m_gcodeEdited && haveRunoff && !runoff.ok)
+    {
+        QString text = reportQ.trimmed();
+
+        text += QStringLiteral("\n✎ 已手动修改：与原始刀路不同（这是预期的）\n")
+              + QString::fromStdString(runoff.summary);
+
+        int shown = 0;
+        for (const RunoffMismatch& m : runoff.mismatches)
+        {
+            if (shown >= 5)
+                break;
+            text += QStringLiteral("\n  行%1 #%2 %3")
+                        .arg(m.line < 0 ? 0 : m.line)
+                        .arg(m.index)
+                        .arg(QString::fromStdString(m.what));
+            ++shown;
+        }
+
+        m_validationLabel->setStyleSheet(
+            QStringLiteral("color:#b9770e; font-family:Consolas,monospace; font-size:11px;"));
+        m_validationLabel->setText(text);
+        statusBar()->showMessage(
+            QStringLiteral("手动修改：语法通过，但位置已改变 %1 mm")
+                .arg(runoff.worstDeviation, 0, 'f', 3),
+            8000);
+        return;
+    }
+
+
     if (result.ok && result.warningCount == 0)
     {
         QString text = QStringLiteral("✔ ") + reportQ.trimmed();
@@ -3285,31 +3320,6 @@ void MainWindow::onValidate()
             QStringLiteral("color:#2c7a5c; font-family:Consolas,monospace; font-size:11px;"));
         m_validationLabel->setText(text);
         statusBar()->showMessage(QStringLiteral("校验通过"), 5000);
-    }
-    else if (m_gcodeEdited && haveRunoff && !runoff.ok)
-    {
-        // Hand-edited: the difference is the point, not an error.
-        QString text = QStringLiteral("✔ 语法检查通过：")
-                     + reportQ.trimmed()
-                     + QStringLiteral("\n✎ 手动修改后与原始刀路不同（这是预期的）\n")
-                     + QString::fromStdString(runoff.summary);
-
-        int shown = 0;
-        for (const RunoffMismatch& m : runoff.mismatches)
-        {
-            if (shown >= 3)
-                break;
-            text += QStringLiteral("\n  行%1 %2")
-                        .arg(m.line < 0 ? 0 : m.line)
-                        .arg(QString::fromStdString(m.what));
-            ++shown;
-        }
-
-        m_validationLabel->setStyleSheet(
-            QStringLiteral("color:#b9770e; font-family:Consolas,monospace; font-size:11px;"));
-        m_validationLabel->setText(text);
-        statusBar()->showMessage(
-            QStringLiteral("手动修改的程序：语法通过，几何已改变"), 8000);
     }
     else
     {
