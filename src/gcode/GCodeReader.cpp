@@ -1,4 +1,4 @@
-#include "gcode/GCodeReader.h"
+﻿#include "gcode/GCodeReader.h"
 
 #include <algorithm>
 #include <cctype>
@@ -269,6 +269,23 @@ GCodeReadResult readGCode(const std::string& program)
             if (gCodes[k] == 28)
                 hasRefReturn = true;
 
+        // A cycle block carries its own Z/R, and the expansion below needs them. They have
+        // to be read from this block BEFORE the G loop runs: using the previous block's
+        // depth drilled the first hole to the wrong Z.
+        if (gCount > 0 && (gCodes[0] == 81 || gCodes[0] == 83))
+        {
+            if (hasZ)
+                cycleZ = nz;
+
+            for (const Word& w : words)
+                if (w.letter == 'R')
+                    cycleR = w.value;
+        }
+
+        // A continuation block (no G) reuses the stored Z when it carries one.
+        if (gCount == 0 && activeCycle != 0 && hasZ)
+            cycleZ = nz;
+
         // ---- G codes ----
         for (int k = 0; k < gCount; ++k)
         {
@@ -308,25 +325,26 @@ GCodeReadResult readGCode(const std::string& program)
             {
                 activeCycle = g;
 
-                // The cycle drills at the current XY to Z, retracting to R.
+                // A cycle expands to the four moves Drilling.cpp emits per hole:
+                //
+                //   rapid at the clearance plane   (safeZ)
+                //   rapid down to the R plane      (R)
+                //   plunge to depth                (Z)
+                //   rapid back to the clearance plane (safeZ)
+                //
+                // The clearance-plane move is not written to the file - the control gets
+                // there with the preceding G00 - but it IS a point in the toolpath, so it
+                // has to be reproduced here. Leaving it out shifts every later point along
+                // by one and the whole comparison reads as "position differs".
                 if (!havePos)
                 {
                     record(x, y, z, Motion::Rapid, lineNo);
                     havePos = true;
                 }
 
-                // Rapid to the R plane.
-                record(x, y, cycleR, Motion::Rapid, lineNo);
-
-                // Plunge to depth.
-                record(x, y, cycleZ, Motion::Plunge, lineNo);
-
-                // Retract.
-                record(x, y, cycleR, Motion::Rapid, lineNo);
-
-                z = cycleR;
-                x = nx;
-                y = ny;
+                record(x, y, cycleR, Motion::Rapid, lineNo);   // R plane
+                record(x, y, cycleZ, Motion::Plunge, lineNo);  // depth
+                record(x, y, z, Motion::Rapid, lineNo);        // back to clearance
 
                 ++res.cycleCount;
                 break;
@@ -364,14 +382,16 @@ GCodeReadResult readGCode(const std::string& program)
         // ---- cycle continuation: X/Y/Z without G ----
         if (activeCycle != 0 && gCount == 0 && (hasX || hasY))
         {
+            // Same four moves as a fresh cycle: a bare X/Y inside a cycle drills again at
+            // the new position, starting and ending at the clearance plane.
             x = nx;
             y = ny;
 
-            record(x, y, cycleR, Motion::Rapid, lineNo);
-            record(x, y, cycleZ, Motion::Plunge, lineNo);
-            record(x, y, cycleR, Motion::Rapid, lineNo);
+            record(x, y, z, Motion::Rapid, lineNo);        // clearance at new XY
+            record(x, y, cycleR, Motion::Rapid, lineNo);   // R plane
+            record(x, y, cycleZ, Motion::Plunge, lineNo);  // depth
+            record(x, y, z, Motion::Rapid, lineNo);        // back to clearance
 
-            z = cycleR;
             ++res.cycleCount;
         }
 

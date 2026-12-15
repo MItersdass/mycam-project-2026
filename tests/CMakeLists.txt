@@ -215,6 +215,9 @@ cam_setup_target(gcode_roundtrip_test)
 add_executable(runoff_debug runoff_debug.cpp ${CORE_SOURCES})
 cam_setup_target(runoff_debug)
 
+add_executable(runoff_diff runoff_diff.cpp ${CORE_SOURCES})
+cam_setup_target(runoff_diff)
+
 # ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------

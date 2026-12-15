@@ -14,7 +14,9 @@
 
 #include "app/MainWindow.h"
 #include "geometry/StepImporter.h"
+#include "gcode/GCodeReader.h"
 #include "gcode/Program.h"
+#include "gcode/Runoff.h"
 
 int main(int argc, char* argv[])
 {
@@ -229,6 +231,72 @@ int main(int argc, char* argv[])
         std::printf("  Z: %.2f .. %.2f\n", imported.minZ, imported.maxZ);
         std::printf("  holes: %zu\n", imported.holes.size());
         std::printf("wrote %s (%d lines)\n", outPath.c_str(), r.lineCount);
+
+        // ---- round trip: read the program back and compare it to the toolpath ----
+        //
+        // The file is an artefact; the toolpath is the intent. Reading the text back and
+        // matching it point by point is what proves the two agree, and that is the claim
+        // being made when the program is handed to a machine.
+        {
+            const cam::GCodeReadResult read = cam::readGCode(r.code);
+
+            std::printf("\nread back: %zu moves, %zu issues, %d cycles, %d tool changes\n",
+                        read.moves.size(), read.issues.size(),
+                        read.cycleCount, read.toolsChanged);
+
+            for (const cam::ReadIssue& is : read.issues)
+                std::printf("  line %d: %s\n", is.line, is.message.c_str());
+
+            const cam::RunoffReport rep =
+                cam::compareRunoff(r.preview, read, 0.02);
+
+            std::printf("round trip: %s\n", rep.summary.c_str());
+
+            // Around the first mismatch, print both sequences so the cause is visible.
+            if (!rep.mismatches.empty())
+            {
+                const int at = rep.mismatches.front().index;
+                const int from = std::max(0, at - 4);
+
+                std::printf("\n  around point %d:\n", at);
+                std::printf("    idx   expected                 read from file\n");
+
+                for (int k = from; k < at + 6; ++k)
+                {
+                    const bool hasE = k < static_cast<int>(r.preview.size());
+                    const bool hasA = k < static_cast<int>(read.moves.size());
+
+                    char eBuf[64] = "";
+                    char aBuf[64] = "";
+
+                    if (hasE)
+                        std::snprintf(eBuf, sizeof(eBuf), "(%7.3f,%7.3f,%7.3f) %s",
+                                      r.preview[static_cast<std::size_t>(k)].pos.x,
+                                      r.preview[static_cast<std::size_t>(k)].pos.y,
+                                      r.preview[static_cast<std::size_t>(k)].pos.z,
+                                      r.preview[static_cast<std::size_t>(k)].motion == cam::Motion::Rapid
+                                          ? "R" : "C");
+
+                    if (hasA)
+                        std::snprintf(aBuf, sizeof(aBuf), "(%7.3f,%7.3f,%7.3f) %s",
+                                      read.moves[static_cast<std::size_t>(k)].pos.x,
+                                      read.moves[static_cast<std::size_t>(k)].pos.y,
+                                      read.moves[static_cast<std::size_t>(k)].pos.z,
+                                      read.moves[static_cast<std::size_t>(k)].motion == cam::Motion::Rapid
+                                          ? "R" : "C");
+
+                    std::printf("    %4d  %-24s %s\n", k, eBuf, aBuf);
+                }
+            }
+
+            if (!read.issues.empty() || !rep.ok)
+            {
+                std::fprintf(stderr, "\nROUND TRIP FAILED\n");
+                return 1;
+            }
+
+            std::printf("ROUND TRIP OK\n");
+        }
 
         return 0;
     }

@@ -1,6 +1,7 @@
 #include "gcode/Program.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #include "gcode/GCodeWriter.h"
@@ -419,6 +420,22 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
         g += "M09\n";
         g += "M05\n";
         res.lineCount += 2;
+
+        // The writer ends every body with a retract to the clearance plane. That move is in
+        // the file, so it belongs in the preview too - otherwise a round-trip comparison
+        // sees one extra point per operation at the end and reports a mismatch that is not
+        // a defect.
+        if (!body.empty() && !res.preview.empty() &&
+            std::fabs(res.preview.back().pos.z - op.safeZ) > 1e-6)
+        {
+            PathPoint retract;
+            retract.pos    = res.preview.back().pos;
+            retract.pos.z  = op.safeZ;
+            retract.motion = Motion::Rapid;
+
+            res.preview.push_back(retract);
+            res.previewLine.push_back(res.lineCount - 3);
+        }
 
         step.ok = true;
         res.steps.push_back(step);
