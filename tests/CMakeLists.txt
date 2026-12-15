@@ -51,6 +51,8 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
     ${PROJECT_ROOT}/src/gcode/ParamCheck.cpp
+    ${PROJECT_ROOT}/src/gcode/GCodeReader.cpp
+    ${PROJECT_ROOT}/src/gcode/Runoff.cpp
     ${PROJECT_ROOT}/src/gcode/Program.cpp
     ${PROJECT_ROOT}/src/app/PresetStore.cpp
     ${PROJECT_ROOT}/src/app/OperationItem.cpp
@@ -201,6 +203,18 @@ cam_setup_target(levels_debug)
 add_executable(corner_jump_debug corner_jump_debug.cpp ${CORE_SOURCES})
 cam_setup_target(corner_jump_debug)
 
+add_executable(gcode_dump gcode_dump.cpp ${CORE_SOURCES})
+cam_setup_target(gcode_dump)
+
+# ---------------------------------------------------------------------------
+# 16. G-code round trip: read the file back and compare
+# ---------------------------------------------------------------------------
+add_executable(gcode_roundtrip_test gcode_roundtrip_test.cpp ${CORE_SOURCES})
+cam_setup_target(gcode_roundtrip_test)
+
+add_executable(runoff_debug runoff_debug.cpp ${CORE_SOURCES})
+cam_setup_target(runoff_debug)
+
 # ---------------------------------------------------------------------------
 # 3. Reflex-vertex diagnostic dump (informational, always exit 0)
 # ---------------------------------------------------------------------------
@@ -226,3 +240,4 @@ add_test(NAME corner_clean_real COMMAND corner_clean_real)
 add_test(NAME program_three_test COMMAND program_three_test)
 add_test(NAME operation_list_test COMMAND operation_list_test)
 add_test(NAME tool_library_test COMMAND tool_library_test)
+add_test(NAME gcode_roundtrip_test COMMAND gcode_roundtrip_test)

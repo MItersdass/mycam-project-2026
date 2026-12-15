@@ -1,5 +1,7 @@
-#include "app/MainWindow.h"
+﻿#include "app/MainWindow.h"
 #include "app/ToolLibrary.h"
+#include "gcode/GCodeReader.h"
+#include "gcode/Runoff.h"
 
 #include <QAction>
 #include <QApplication>
@@ -3110,24 +3112,92 @@ void MainWindow::onValidate()
     bounds.maxZ      = params.safeZ + params.retractClearance;
     bounds.stockTopZ = params.stockTopZ;
 
-    const ValidationResult result =
+    ValidationResult result =
         GCodeValidator::validate(text.toUtf8().toStdString(), bounds);
 
     const std::string report = GCodeValidator::format(result);
     const QString reportQ = QString::fromStdString(report);
 
+    // ---- round trip: read the text back and compare it to the toolpath ----
+    //
+    // The checks above look at the program on its own terms: is every move inside the
+    // stock, is there a feed rate, does a rapid cross material. They cannot tell whether
+    // the file still describes the toolpath the preview draws, and that is the claim being
+    // made when the file is handed to a machine. Reading it back and matching point by
+    // point tests exactly that.
+    RunoffReport runoff;
+    bool haveRunoff = false;
+
+    if (!m_lastAnnotatedPath.empty())
+    {
+        const GCodeReadResult read = readGCode(text.toUtf8().toStdString());
+
+        // The writer rounds to two decimals; 0.02 mm covers that with room to spare.
+        runoff = compareRunoff(m_lastAnnotatedPath, read, 0.02);
+        haveRunoff = true;
+
+        for (const ReadIssue& is : read.issues)
+        {
+            ValidationIssue vi;
+            vi.line     = is.line;
+            vi.severity = IssueSeverity::Error;
+            vi.code     = "READ";
+            vi.message  = is.message;
+            result.issues.push_back(vi);
+            ++result.errorCount;
+            result.ok = false;
+        }
+    }
+
+    if (result.ok && result.warningCount == 0 && haveRunoff && !runoff.ok)
+    {
+        // The grammar was fine but the file does not reproduce the path.
+        result.ok = false;
+    }
+
     if (result.ok && result.warningCount == 0)
     {
+        QString text = QStringLiteral("✔ ") + reportQ.trimmed();
+
+        if (haveRunoff)
+        {
+            text += QStringLiteral("  |  回读：%1")
+                        .arg(QString::fromStdString(runoff.summary));
+        }
+
         m_validationLabel->setStyleSheet(
             QStringLiteral("color:#2c7a5c; font-family:Consolas,monospace; font-size:11px;"));
-        m_validationLabel->setText(QStringLiteral("✔ ") + reportQ.trimmed());
+        m_validationLabel->setText(text);
         statusBar()->showMessage(QStringLiteral("校验通过"), 5000);
     }
     else
     {
+        QString text = reportQ.trimmed();
+
+        if (haveRunoff)
+        {
+            text += QStringLiteral("\n回读验证：")
+                  + QString::fromStdString(runoff.summary);
+
+            // List the first few differences with their line numbers, so a mismatch points
+            // at something locatable instead of just saying "different".
+            int shown = 0;
+            for (const RunoffMismatch& m : runoff.mismatches)
+            {
+                if (shown >= 5)
+                    break;
+
+                text += QStringLiteral("\n  行%1 #%2 %3")
+                            .arg(m.line < 0 ? 0 : m.line)
+                            .arg(m.index)
+                            .arg(QString::fromStdString(m.what));
+                ++shown;
+            }
+        }
+
         m_validationLabel->setStyleSheet(
             QStringLiteral("color:#c0392b; font-family:Consolas,monospace; font-size:11px;"));
-        m_validationLabel->setText(reportQ.trimmed());
+        m_validationLabel->setText(text);
         statusBar()->showMessage(
             QStringLiteral("校验发现 %1 个错误、%2 个警告")
                 .arg(result.errorCount)

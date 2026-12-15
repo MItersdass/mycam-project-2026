@@ -183,6 +183,10 @@ list(APPEND APP_SOURCES
     src/toolpath/Playback.h
     src/gcode/GCodeWriter.cpp
     src/gcode/GCodeWriter.h
+    src/gcode/GCodeReader.cpp
+    src/gcode/GCodeReader.h
+    src/gcode/Runoff.cpp
+    src/gcode/Runoff.h
     src/gcode/GCodeValidator.cpp
     src/gcode/GCodeValidator.h
     src/gcode/ParamCheck.cpp
