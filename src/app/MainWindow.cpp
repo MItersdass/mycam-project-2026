@@ -993,11 +993,29 @@ void MainWindow::buildUi()
             th->setContentsMargins(4, 2, 4, 2);
             th->setSpacing(4);
 
+            // Status of the pane: "generated" or "edited by hand".
+            //
+            // The pane is read-only by default because the program is derived from the
+            // toolpath, and text that no longer matches the path is the most dangerous kind
+            // of file: it looks fine, runs, and cuts somewhere else. Editing is allowed, but
+            // it has to be a deliberate act and it has to be visible afterwards.
+            m_gcodeEditedLabel = new QLabel(topRow);
+            m_gcodeEditedLabel->setStyleSheet(
+                QStringLiteral("color:#c0392b; font-size:11px; font-weight:bold;"));
+
+            m_gcodeEditBtn = new QToolButton(topRow);
+            m_gcodeEditBtn->setText(QStringLiteral("编辑"));
+            m_gcodeEditBtn->setCheckable(true);
+            m_gcodeEditBtn->setToolTip(
+                QStringLiteral("解锁 G 代码编辑。手动修改后需要点「校验 G 代码」确认没有改坏。"));
+
             auto* findToggle = new QToolButton(topRow);
             findToggle->setText(QStringLiteral("查找 (Ctrl+F)"));
             findToggle->setToolTip(QStringLiteral("在 G 代码中查找"));
 
+            th->addWidget(m_gcodeEditedLabel);
             th->addStretch(1);
+            th->addWidget(m_gcodeEditBtn);
             th->addWidget(findToggle);
 
             connect(findToggle, &QToolButton::clicked, this, [this]()
@@ -1005,6 +1023,41 @@ void MainWindow::buildUi()
                 m_findBar->setVisible(true);
                 m_findEdit->setFocus();
                 m_findEdit->selectAll();
+            });
+
+            connect(m_gcodeEditBtn, &QToolButton::toggled, this, [this](bool on)
+            {
+                m_gcode->setReadOnly(!on);
+
+                if (on)
+                {
+                    m_gcodeEditBtn->setText(QStringLiteral("编辑中…"));
+                    m_gcode->setFocus();
+                    statusBar()->showMessage(
+                        QStringLiteral("G 代码已解锁，可以直接修改。改完请点「校验 G 代码」。"),
+                        6000);
+                }
+                else
+                {
+                    m_gcodeEditBtn->setText(QStringLiteral("编辑"));
+                }
+            });
+
+            // Any edit made while unlocked marks the text as hand-modified.
+            //
+            // The flag is what distinguishes "the generator produced this" from "someone
+            // typed in this", and it decides how the validation result should be read:
+            // after an edit a round-trip difference is the expected outcome, not a bug.
+            connect(m_gcode, &QPlainTextEdit::textChanged, this, [this]()
+            {
+                if (m_gcode->isReadOnly())
+                    return;      // programmatic setPlainText
+
+                m_gcodeEdited = true;
+
+                if (m_gcodeEditedLabel)
+                    m_gcodeEditedLabel->setText(
+                        QStringLiteral("✎ 已手动修改，与刀路不再保证一致"));
             });
         }
         gv->addWidget(topRow);
@@ -2366,6 +2419,7 @@ void MainWindow::onBuildProgram()
     }
 
     m_gcode->setPlainText(QString::fromUtf8(r.code.c_str()));
+        markGCodeGenerated();
     m_preview->setAnnotatedToolpath(r.preview);
 
     // Keep the point-to-line map so playback can scroll the pane to the block being
@@ -2474,6 +2528,7 @@ void MainWindow::regenerateDrilling(bool reportErrors)
     }
 
     m_gcode->setPlainText(QString::fromUtf8(result.code.c_str()));
+        markGCodeGenerated();
     m_preview->setLeftoverRegions({});
 
     // Preview: show the holes and the plunge per hole.
@@ -2700,6 +2755,7 @@ void MainWindow::regenerate(bool reportErrors)
         writer.build(result.annotated, tool, params, options));
 
     m_gcode->setPlainText(code);
+        markGCodeGenerated();
 
     // Summary
     const std::vector<double> levels = planZLevels(params);
@@ -3091,6 +3147,26 @@ void MainWindow::onLoadStep()
 // ---------------------------------------------------------------------------
 // G-code validation
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// G-code editing state
+// ---------------------------------------------------------------------------
+void MainWindow::markGCodeGenerated()
+{
+    m_gcodeEdited = false;
+
+    if (m_gcodeEditedLabel)
+        m_gcodeEditedLabel->clear();
+
+    // A freshly generated program is locked again: editing it is a deliberate act, not
+    // something to leave switched on by accident.
+    if (m_gcodeEditBtn && m_gcodeEditBtn->isChecked())
+        m_gcodeEditBtn->setChecked(false);
+
+    if (m_gcode)
+        m_gcode->setReadOnly(true);
+}
+
+
 void MainWindow::onValidate()
 {
     const QString text = m_gcode->toPlainText();
@@ -3151,8 +3227,14 @@ void MainWindow::onValidate()
 
     if (result.ok && result.warningCount == 0 && haveRunoff && !runoff.ok)
     {
-        // The grammar was fine but the file does not reproduce the path.
-        result.ok = false;
+        // The grammar is fine but the text no longer reproduces the toolpath.
+        //
+        // After a manual edit that is the EXPECTED result: the user changed something and
+        // the two are supposed to differ now. Treating it as a failure would make the
+        // feature useless for the one case it exists for. The difference is still
+        // reported - in orange rather than red, and the summary says why.
+        if (!m_gcodeEdited)
+            result.ok = false;
     }
 
     if (result.ok && result.warningCount == 0)
@@ -3169,6 +3251,31 @@ void MainWindow::onValidate()
             QStringLiteral("color:#2c7a5c; font-family:Consolas,monospace; font-size:11px;"));
         m_validationLabel->setText(text);
         statusBar()->showMessage(QStringLiteral("校验通过"), 5000);
+    }
+    else if (m_gcodeEdited && haveRunoff && !runoff.ok)
+    {
+        // Hand-edited: the difference is the point, not an error.
+        QString text = QStringLiteral("✔ 语法检查通过：")
+                     + reportQ.trimmed()
+                     + QStringLiteral("\n✎ 手动修改后与原始刀路不同（这是预期的）\n")
+                     + QString::fromStdString(runoff.summary);
+
+        int shown = 0;
+        for (const RunoffMismatch& m : runoff.mismatches)
+        {
+            if (shown >= 3)
+                break;
+            text += QStringLiteral("\n  行%1 %2")
+                        .arg(m.line < 0 ? 0 : m.line)
+                        .arg(QString::fromStdString(m.what));
+            ++shown;
+        }
+
+        m_validationLabel->setStyleSheet(
+            QStringLiteral("color:#b9770e; font-family:Consolas,monospace; font-size:11px;"));
+        m_validationLabel->setText(text);
+        statusBar()->showMessage(
+            QStringLiteral("手动修改的程序：语法通过，几何已改变"), 8000);
     }
     else
     {

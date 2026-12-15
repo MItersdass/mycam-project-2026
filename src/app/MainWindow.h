@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Main window for the 2.5D contour milling milestone.
 //
@@ -204,6 +204,18 @@ private:
     // --- output widgets ---
     ContourPreview* m_preview  = nullptr;
     QPlainTextEdit* m_gcode    = nullptr;
+
+    // G-code editing.
+    //
+    // The pane is read-only unless the user unlocks it. m_gcodeEdited records that the text
+    // no longer comes straight from the generator, which changes what validation means: a
+    // difference is then expected rather than alarming.
+    QToolButton* m_gcodeEditBtn     = nullptr;
+    QLabel*      m_gcodeEditedLabel = nullptr;
+    bool         m_gcodeEdited      = false;
+
+    // Marks the text as freshly generated: clears the edited state and re-locks the pane.
+    void markGCodeGenerated();
 
 
 
