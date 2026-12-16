@@ -1,0 +1,80 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "MyCAM (Release)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/MyCAM.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build/bin",
+            "environment": [],
+            "console": "integratedTerminal",
+            "preLaunchTask": "CMake: build (Release)"
+        },
+        {
+            "name": "MyCAM --holes (diagnostic)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/MyCAM.exe",
+            "args": [
+                "--holes",
+                "${input:stepFile}"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build/bin",
+            "environment": [],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "MyCAM --gcode (generate + verify)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/bin/MyCAM.exe",
+            "args": [
+                "--gcode",
+                "${input:stepFile}",
+                "${workspaceFolder}/out.nc"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/build/bin",
+            "environment": [],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Debug a test (pick one)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/tests/build/bin/${input:testExe}",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "console": "integratedTerminal"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "stepFile",
+            "type": "promptString",
+            "description": "STEP 文件路径",
+            "default": "C:\\Users\\ASUS\\Desktop\\00.stp"
+        },
+        {
+            "id": "testExe",
+            "type": "pickString",
+            "description": "选择要调试的测试程序",
+            "options": [
+                "gcode_roundtrip_test.exe",
+                "program_three_test.exe",
+                "pocket_test.exe",
+                "drill_test.exe",
+                "safety_test.exe",
+                "validator_test.exe",
+                "arc_test.exe",
+                "preset_test.exe"
+            ]
+        }
+    ]
+}

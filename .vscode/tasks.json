@@ -1,0 +1,93 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "CMake: configure",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--preset", "release"
+            ],
+            "problemMatcher": [],
+            "group": "build"
+        },
+        {
+            "label": "CMake: build (Release)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build", "build", "--config", "Release"
+            ],
+            "problemMatcher": {
+                "base": "$msCompile"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "CMake: build (Debug)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build", "build", "--config", "Debug"
+            ],
+            "problemMatcher": {
+                "base": "$msCompile"
+            },
+            "group": "build"
+        },
+        {
+            "label": "Tests: build",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build", "tests/build", "--config", "Release"
+            ],
+            "problemMatcher": {
+                "base": "$msCompile"
+            },
+            "group": "build"
+        },
+        {
+            "label": "Tests: run all",
+            "type": "shell",
+            "command": "ctest",
+            "args": [
+                "--test-dir", "tests/build", "-C", "Release",
+                "--output-on-failure"
+            ],
+            "problemMatcher": [],
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            },
+            "dependsOn": ["Tests: build"]
+        },
+        {
+            "label": "Run MyCAM",
+            "type": "process",
+            "command": "${workspaceFolder}/build/bin/MyCAM.exe",
+            "args": [],
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            },
+            "dependsOn": ["CMake: build (Release)"]
+        },
+        {
+            "label": "Clean rebuild",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build", "build", "--config", "Release", "--clean-first"
+            ],
+            "problemMatcher": {
+                "base": "$msCompile"
+            },
+            "group": "build"
+        }
+    ]
+}

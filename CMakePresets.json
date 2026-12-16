@@ -1,0 +1,49 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 21,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "release",
+            "displayName": "Release (Visual Studio 2022 x64)",
+            "description": "Builds MyCAM with Qt 6, OpenCascade and Clipper2.",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "x64",
+            "binaryDir": "${sourceDir}/build",
+            "cacheVariables": {
+                "CMAKE_PREFIX_PATH": "D:/Qt/6.12.0/msvc2022_64",
+                "MYCAM_ENABLE_OCCT": "ON",
+                "MYCAM_ENABLE_CLIPPER2": "ON",
+                "MYCAM_OCCT_ROOT": "D:/MyCAM-deps/LibPack/LibPack-26.3.0-v3.5.6-x64-Release",
+                "CMAKE_CONFIGURATION_TYPES": "Release;Debug"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "release",
+            "configurePreset": "release",
+            "configuration": "Release",
+            "jobs": 8
+        },
+        {
+            "name": "debug",
+            "configurePreset": "release",
+            "configuration": "Debug",
+            "jobs": 8
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "release-tests",
+            "configurePreset": "release",
+            "configuration": "Release",
+            "output": {
+                "outputOnFailure": true
+            }
+        }
+    ]
+}

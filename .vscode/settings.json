@@ -1,0 +1,31 @@
+{
+    "files.associations": {
+        "*.h": "cpp"
+    },
+    "C_Cpp.default.cppStandard": "c++17",
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+    "C_Cpp.default.includePath": [
+        "${workspaceFolder}/src",
+        "${workspaceFolder}/third_party/clipper2/include",
+        "D:/Qt/6.12.0/msvc2022_64/include/**"
+    ],
+    "cmake.sourceDirectory": "${workspaceFolder}",
+    "cmake.buildDirectory": "${workspaceFolder}/build",
+    "cmake.generator": "Visual Studio 17 2022",
+    "cmake.configureOnOpen": false,
+    "cmake.preferredGenerators": [
+        "Visual Studio 17 2022"
+    ],
+    "files.exclude": {
+        "**/*.obj": true,
+        "**/*.pdb": true,
+        "**/*.ilk": true
+    },
+    "editor.rulers": [100],
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true,
+    "[cpp]": {
+        "editor.defaultFormatter": "ms-vscode.cpptools",
+        "editor.tabSize": 4
+    }
+}

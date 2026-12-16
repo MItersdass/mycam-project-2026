@@ -26,3 +26,6 @@ msbuild.log
 
 # --- 测试临时构建 ---
 build-*/
+*.obj
+*.pdb
+*.ilk
