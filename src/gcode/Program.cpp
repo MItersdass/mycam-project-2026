@@ -400,17 +400,28 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
 
             if (!cornerDone)
             {
+                // The outline this operation machines: its own, when a process plan gave it
+                // one, otherwise the part outline. A planned pocket carries its own boundary,
+                // so three pockets in one program are three different shapes.
+                const bool perOpOutline = !op.loops.empty();
+
                 MultiToolpathResult tp;
                 if (op.type == OperationType::Pocket)
                 {
                     tp = op.avoidHoles
                              ? gen.generatePocketAvoiding(contour, holeLoops, op.tool, mp,
                                                           op.stepOverRatio)
-                             : gen.generatePocket(contour, op.tool, mp, op.stepOverRatio);
+                             : (perOpOutline
+                                    ? gen.generatePocket(op.loops.front(), op.tool, mp,
+                                                         op.stepOverRatio)
+                                    : gen.generatePocket(contour, op.tool, mp,
+                                                         op.stepOverRatio));
                 }
                 else
                 {
-                    tp = gen.generateOuterAndHoles(contour, holeLoops, op.tool, mp);
+                    tp = perOpOutline
+                             ? gen.generateOuterAndHoles(op.loops.front(), holeLoops, op.tool, mp)
+                             : gen.generateOuterAndHoles(contour, holeLoops, op.tool, mp);
                 }
 
                 if (!tp.ok)

@@ -37,6 +37,7 @@ Operation OperationItem::toOperation() const
     op.throughOverTravel   = throughOverTravel;
     op.tiltA                = tiltA;
     op.tiltB                = tiltB;
+    op.loops                = loops;
 
     return op;
 }

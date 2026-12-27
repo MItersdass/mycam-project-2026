@@ -2115,6 +2115,11 @@ void MainWindow::onAutoPlan()
         item.cutDepth         = s.cutDepth;
         item.stepOverPercent  = s.stepOverPercent;
 
+        // The pocket's own outline, when the recogniser produced one. Without it the
+        // pocket would be machined as the whole part boundary - which is not the pocket.
+        if (!s.source.outline.empty())
+            item.loops.push_back(s.source.outline);
+
         m_operations.push_back(item);
     }
 

@@ -37,6 +37,11 @@ struct OperationItem
     double cutDepth  = 2.0;
 
     // ---- pocket / contour ----
+    //
+    // The outline for this operation when a process plan produced one; empty means the
+    // part outline is used, as before.
+    std::vector<Contour> loops;
+
     double stepOverPercent = 70.0;
     bool   climbMilling    = true;
     bool   useArcs         = true;

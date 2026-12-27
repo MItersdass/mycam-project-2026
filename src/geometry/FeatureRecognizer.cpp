@@ -6,6 +6,10 @@
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBndLib.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <GCPnts_QuasiUniformDeflection.hxx>
 #include <Bnd_Box.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <IFSelect_ReturnStatus.hxx>
@@ -14,18 +18,61 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Wire.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pln.hxx>
-
 namespace cam {
 
 namespace {
 
 // Axis of a cylinder is vertical within this (radians).
 constexpr double kAxisTol = 0.02;
+
+// Discretises one wire into a 2D polyline, the same way StepImporter does: the edges
+// of a wire are walked in connection order (BRepTools_WireExplorer), which gives a clean
+// polygon, where the storage order of TopExp_Explorer would cross itself.
+Contour discretizeWire(const TopoDS_Wire& wire, double deflection)
+{
+    Contour result;
+
+    for (BRepTools_WireExplorer wx(wire); wx.More(); wx.Next())
+    {
+        const TopoDS_Edge& edge = wx.Current();
+
+        BRepAdaptor_Curve curve(edge);
+        GCPnts_QuasiUniformDeflection sampler(curve, deflection);
+
+        if (!sampler.IsDone() || sampler.NbPoints() < 2)
+            continue;
+
+        const bool reversed = (edge.Orientation() == TopAbs_REVERSED);
+        const int  n        = sampler.NbPoints();
+
+        // The first point of a segment repeats the last of the previous one;
+        // skipping it keeps the polyline free of zero-length segments.
+        for (int k = 0; k < n; ++k)
+        {
+            const int idx = reversed ? (n - 1 - k) : k;
+            const gp_Pnt p = sampler.Value(idx + 1);
+
+            if (!result.empty())
+            {
+                const Point2& last = result.back();
+                if (std::fabs(last.x - p.X()) < 1e-9 &&
+                    std::fabs(last.y - p.Y()) < 1e-9)
+                    continue;
+            }
+
+            result.push_back(Point2{p.X(), p.Y()});
+        }
+    }
+
+    return result;
+}
+
 
 double toDeg(double r)
 {
@@ -237,6 +284,8 @@ FeatureSet FeatureRecognizer::recognise(const std::string& filePath, double tole
         // One feature per height: the faces at that height belong together.
         for (double h : heights)
         {
+            std::vector<const Impl::FaceInfo*> faceIndices;
+
             Feature feat;
             feat.minX = 1e9; feat.maxX = -1e9;
             feat.minY = 1e9; feat.maxY = -1e9;
@@ -257,6 +306,10 @@ FeatureSet FeatureRecognizer::recognise(const std::string& filePath, double tole
                 feat.minY = std::min(feat.minY, f.ymin);
                 feat.maxY = std::max(feat.maxY, f.ymax);
                 ++feat.faceCount;
+
+                // Remember the face: the outline of the feature comes from its outer
+                // boundary, and a pocket that is only a bounding box cannot be machined.
+                faceIndices.push_back(&f);
             }
 
             if (feat.faceCount == 0)
@@ -283,6 +336,34 @@ FeatureSet FeatureRecognizer::recognise(const std::string& filePath, double tole
                 // Above: a boss.
                 feat.type = FeatureType::Boss;
                 feat.depth = h - topZ;
+            }
+
+            // ---- outline ----
+            //
+            // The outline is the outer boundary of the largest face at this height. A
+            // pocket is machined by following its outline, so a feature without one is
+            // only a box to look at - this is the field the process planner and the
+            // toolpath generators need.
+            if (!faceIndices.empty())
+            {
+                const Impl::FaceInfo* biggest = faceIndices.front();
+                double bestArea = 0.0;
+
+                for (const Impl::FaceInfo* fi : faceIndices)
+                {
+                    const double area = (fi->xmax - fi->xmin) * (fi->ymax - fi->ymin);
+                    if (area > bestArea)
+                    {
+                        bestArea = area;
+                        biggest = fi;
+                    }
+                }
+
+                const TopoDS_Wire outer = BRepTools::OuterWire(biggest->face);
+                Contour outline = discretizeWire(outer, 0.05);
+
+                if (outline.size() >= 3)
+                    feat.outline = std::move(outline);
             }
 
             out.features.push_back(feat);

@@ -58,6 +58,13 @@ struct Operation
     double finalZ       = -5.0;
 
     // ---- pocket / contour ----
+    //
+    // The outline for THIS operation. Empty means "use the part outline" - the behaviour
+    // every program had before features existed. A planned operation for one pocket carries
+    // the pocket's own outline, so a program can machine several pockets each with its
+    // own shape instead of the whole part boundary over and over.
+    std::vector<Contour> loops;
+
     double cutDepth        = 2.0;
     double stepOverRatio   = 0.7;
     double radialAllowance = 0.0;

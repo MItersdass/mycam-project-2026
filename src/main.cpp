@@ -1,5 +1,4 @@
 ﻿// MyCAM - 2.5D contour milling CAM for CNC machining centres.
-//
 // Milestone 1: a working main window that can load a contour file, compute the
 // toolpath and show / save the generated G-code. The OpenCASCADE 3D view and
 // STEP import are added in the next milestone.
@@ -14,10 +13,23 @@
 
 #include "app/MainWindow.h"
 #include "geometry/StepImporter.h"
+#include "geometry/ContourExtractor.h"
+#include "plan/ProcessPlanner.h"
+#include "geometry/Feature.h"
 #include "gcode/GCodeReader.h"
 #include "geometry/FeatureRecognizer.h"
 #include "gcode/Program.h"
 #include "gcode/Runoff.h"
+
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <STEPControl_Writer.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
+#include <TopoDS_Shape.hxx>
+#include <IFSelect_ReturnStatus.hxx>
 
 int main(int argc, char* argv[])
 {
@@ -71,10 +83,49 @@ int main(int argc, char* argv[])
             const cam::Feature& f = set.features[k];
             std::printf("%2zu. %-8s %s\n", k + 1,
                         cam::featureTypeName(f.type), f.label().c_str());
+
+            if (!f.outline.empty())
+                std::printf("      轮廓 %zu 点\n", f.outline.size());
         }
 
         return 0;
     }
+
+    // ---- --makepocket <out.stp> ----
+    //
+    // Writes a small test part: an 80 x 50 x 16 block with a 30 x 20 pocket and a
+    // through hole. Used to exercise feature recognition and the outline extraction.
+    for (int i = 1; i < argc; ++i)
+    {
+        if (QString::fromLocal8Bit(argv[i]) != QStringLiteral("--makepocket"))
+            continue;
+
+        const char* out = (i + 1 < argc) ? argv[i + 1] : "pocket_part.stp";
+
+        TopoDS_Shape block = BRepPrimAPI_MakeBox(gp_Pnt(-40, -25, 0), 80, 50, 16).Shape();
+
+        // Pocket 30 x 20, 5 deep, at the top.
+        TopoDS_Shape pocket = BRepPrimAPI_MakeBox(gp_Pnt(-15, -10, 11), 30, 20, 6).Shape();
+        block = BRepAlgoAPI_Cut(block, pocket).Shape();
+
+        // A 4 mm through hole.
+        const gp_Ax2 axis(gp_Pnt(25, 15, -1), gp_Dir(0, 0, 1));
+        TopoDS_Shape hole = BRepPrimAPI_MakeCylinder(axis, 2.0, 20.0).Shape();
+        block = BRepAlgoAPI_Cut(block, hole).Shape();
+
+        STEPControl_Writer writer;
+        writer.Transfer(block, STEPControl_AsIs);
+
+        if (writer.Write(out) != IFSelect_RetDone)
+        {
+            std::fprintf(stderr, "write failed: %s\n", out);
+            return 1;
+        }
+
+        std::printf("wrote %s\n", out);
+        return 0;
+    }
+
 
     for (int i = 1; i < argc; ++i)
     {
@@ -113,6 +164,115 @@ int main(int argc, char* argv[])
 
             const double target = h.through ? (h.bottomZ - 2.0) : h.bottomZ;
             std::printf("         drill target (over-travel 2): Z%.3f\n\n", target);
+        }
+
+        return 0;
+    }
+
+    // ---- --plan <file.stp> [out.nc] ----
+    //
+    // The whole chain in one command: recognise the features, plan the operations from
+    // them, generate the toolpaths and write the program. This is what the "自动规划"
+    // button does in the UI, without the UI - so the result can be checked from a script
+    // and diffed against the previous run.
+    for (int i = 1; i < argc; ++i)
+    {
+        if (QString::fromLocal8Bit(argv[i]) != QStringLiteral("--plan"))
+            continue;
+
+        if (i + 1 >= argc)
+        {
+            std::fprintf(stderr, "usage: MyCAM --plan <file.stp> [out.nc]\n");
+            return 2;
+        }
+
+        const char* file = argv[i + 1];
+        const char* out  = (i + 2 < argc) ? argv[i + 2] : nullptr;
+
+        cam::FeatureRecognizer rec;
+        const cam::FeatureSet features = rec.recognise(file);
+
+        std::printf("file: %s\n", file);
+        std::printf("features: %zu (%s)\n", features.features.size(),
+                    features.summary().c_str());
+
+        if (features.features.empty())
+        {
+            std::fprintf(stderr, "no features to machine\n");
+            return 1;
+        }
+
+        const cam::ProcessPlan plan = cam::planProcess(features);
+
+        std::printf("plan: %zu steps\n", plan.steps.size());
+        for (std::size_t k = 0; k < plan.steps.size(); ++k)
+        {
+            const cam::ProcessStep& s = plan.steps[k];
+            std::printf("  %zu. %s  Ø%.2f  S%.0f F%.0f  %s\n",
+                        k + 1, s.title.c_str(), s.diameter,
+                        s.spindleSpeed, s.feedRate, s.reason.c_str());
+        }
+
+        // Build the operations the plan describes and run the program builder.
+        cam::StepImporter importer;
+        const cam::StepImportResult imported = importer.import(file, 0.0, 0.02, 0.1);
+
+        if (!imported.ok)
+        {
+            std::fprintf(stderr, "import failed: %s\n", imported.error.c_str());
+            return 1;
+        }
+
+        cam::ContourExtractor extractor;
+        const cam::ContourSelection sel = cam::ContourExtractor::select(imported);
+
+        std::vector<cam::Operation> ops;
+        for (const cam::ProcessStep& s : plan.steps)
+        {
+            cam::Operation op;
+            switch (s.feature)
+            {
+            case cam::FeatureType::Hole:     op.type = cam::OperationType::Drill;   break;
+            case cam::FeatureType::Pocket:   op.type = cam::OperationType::Pocket;  break;
+            case cam::FeatureType::Slot:     op.type = cam::OperationType::Pocket;  break;
+            case cam::FeatureType::Boss:     op.type = cam::OperationType::Contour; break;
+            case cam::FeatureType::Chamfer:  op.type = cam::OperationType::Contour; break;
+            default:                         op.type = cam::OperationType::Contour; break;
+            }
+
+            op.tool.diameter  = s.diameter;
+            op.spindleSpeed   = s.spindleSpeed;
+            op.feedRate       = s.feedRate;
+            op.plungeFeed     = s.plungeFeed;
+            op.cutDepth       = s.cutDepth;
+            op.stepOverRatio  = s.stepOverPercent / 100.0;
+            op.safeZ          = imported.maxZ + 10.0;
+            op.stockTopZ      = imported.maxZ;
+            op.finalZ         = imported.minZ;
+            if (!s.source.outline.empty())
+                op.loops.push_back(s.source.outline);
+            ops.push_back(op);
+        }
+
+        cam::ProgramOptions po;
+        po.useG54 = true;
+
+        const cam::ProgramResult r = cam::buildProgram(ops, imported.holes, sel.outer,
+                                                       sel.holes, po);
+
+        if (!r.ok)
+        {
+            std::fprintf(stderr, "program failed: %s\n", r.error.c_str());
+            return 1;
+        }
+
+        std::printf("program: %d lines, %zu preview points\n", r.lineCount, r.preview.size());
+
+        if (out)
+        {
+            std::ofstream f(out, std::ios::binary);
+            f << r.code;
+            std::printf("wrote %s\n", out);
         }
 
         return 0;
