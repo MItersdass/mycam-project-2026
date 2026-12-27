@@ -1,4 +1,6 @@
 ﻿#include "app/MainWindow.h"
+#include "geometry/FeatureRecognizer.h"
+#include "plan/ProcessPlanner.h"
 #include "app/ToolLibrary.h"
 #include "gcode/GCodeReader.h"
 #include "gcode/Runoff.h"
@@ -563,6 +565,16 @@ void MainWindow::buildUi()
         buttons->addWidget(m_opRemoveBtn);
         buttons->addWidget(m_opUpBtn);
         buttons->addWidget(m_opDownBtn);
+
+        // One click turns the recognised features into an ordered plan: which tool,
+        // which strategy, which speeds. The alternative is that every part is planned
+        // by hand, which is where the mistakes come from.
+        m_opAutoPlanBtn = new QToolButton(box);
+        m_opAutoPlanBtn->setText(QStringLiteral("自动规划"));
+        m_opAutoPlanBtn->setToolTip(
+            QStringLiteral("从当前 STEP 的特征自动生成工序列表（刀具、转速、进给、顺序）"));
+        buttons->addWidget(m_opAutoPlanBtn);
+
         buttons->addStretch(1);
         vbox->addLayout(buttons);
 
@@ -725,6 +737,9 @@ void MainWindow::buildUi()
         { applyEditor(); });
         connect(m_opStepOver, &QDoubleSpinBox::valueChanged, this, [applyEditor](double)
         { applyEditor(); });
+
+        connect(m_opAutoPlanBtn, &QToolButton::clicked, this,
+                [this]() { onAutoPlan(); });
 
         connect(m_opAddBtn, &QToolButton::clicked, this, [this]()
         {
@@ -2044,6 +2059,75 @@ void MainWindow::refreshOperationList()
         m_opsList->setCurrentRow(row);
     }
 }
+void MainWindow::onAutoPlan()
+{
+    // One click: recognised features -> ordered plan -> operation list.
+    //
+    // The plan is a starting point, not a verdict: it fills the list with the tool, the
+    // speeds and the order it would pick, and the user can change any row afterwards.
+    // That is the difference between a tool that plans for you and one that decides for
+    // you - the list is still editable.
+    if (m_stepPath.isEmpty())
+    {
+        statusBar()->showMessage(QStringLiteral("请先导入 STEP 模型"), 5000);
+        return;
+    }
+
+    FeatureRecognizer rec;
+    const FeatureSet features = rec.recognise(m_stepPath.toStdString());
+
+    if (features.features.empty())
+    {
+        statusBar()->showMessage(QStringLiteral("模型中未识别到可加工的几何特征"), 6000);
+        return;
+    }
+
+    const ProcessPlan plan = planProcess(features);
+
+    if (plan.steps.empty())
+    {
+        statusBar()->showMessage(QStringLiteral("自动规划没有产生工序"), 6000);
+        return;
+    }
+
+    // ---- replace the list with the plan ----
+    m_operations.clear();
+
+    for (const ProcessStep& s : plan.steps)
+    {
+        OperationItem item;
+
+        switch (s.feature)
+        {
+        case FeatureType::Hole:     item = makeDefaultOperation(OperationType::Drill);  break;
+        case FeatureType::Pocket:   item = makeDefaultOperation(OperationType::Pocket); break;
+        case FeatureType::Boss:     item = makeDefaultOperation(OperationType::Contour); break;
+        case FeatureType::Slot:     item = makeDefaultOperation(OperationType::Pocket); break;
+        case FeatureType::Chamfer:  item = makeDefaultOperation(OperationType::Contour); break;
+        case FeatureType::FreeForm: item = makeDefaultOperation(OperationType::Contour); break;
+        default:                    item = makeDefaultOperation(OperationType::Contour); break;
+        }
+
+        item.diameter         = s.diameter;
+        item.spindleSpeed     = s.spindleSpeed;
+        item.feedRate         = s.feedRate;
+        item.plungeFeed       = s.plungeFeed;
+        item.cutDepth         = s.cutDepth;
+        item.stepOverPercent  = s.stepOverPercent;
+
+        m_operations.push_back(item);
+    }
+
+    syncOperationsToModel();
+    refreshOperationList();
+
+    statusBar()->showMessage(
+        QStringLiteral("自动规划：%1 道工序（%2）")
+            .arg(static_cast<int>(plan.steps.size()))
+            .arg(QString::fromStdString(features.summary())),
+        8000);
+}
+
 
 void MainWindow::loadOperationEditor(int row)
 {

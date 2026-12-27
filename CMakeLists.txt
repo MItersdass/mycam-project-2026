@@ -220,6 +220,12 @@ if(MYCAM_ENABLE_OCCT)
     src/geometry/StepSurfaces.cpp
     src/geometry/StepSurfaces.h
     src/geometry/Surface.h
+    src/geometry/Feature.cpp
+    src/geometry/Feature.h
+    src/geometry/FeatureRecognizer.cpp
+    src/geometry/FeatureRecognizer.h
+    src/plan/ProcessPlanner.cpp
+    src/plan/ProcessPlanner.h
         src/render/OcctViewer.cpp
         src/render/OcctViewer.h
     )

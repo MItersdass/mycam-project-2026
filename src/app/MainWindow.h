@@ -227,6 +227,8 @@ private:
     // ---- editable operation list ----
     QListWidget*    m_opsList        = nullptr;
     QToolButton*    m_opAddBtn       = nullptr;
+    QToolButton*    m_opAutoPlanBtn = nullptr;
+
     QToolButton*    m_opRemoveBtn    = nullptr;
     QToolButton*    m_opUpBtn        = nullptr;
     QToolButton*    m_opDownBtn      = nullptr;
@@ -284,6 +286,9 @@ private:
     void syncOperationsToModel();
 
     void refreshOperationList();
+    // Generates the operation list from the recognised features of the current model.
+    void onAutoPlan();
+
     // Copies the selected row's fields into the editor controls.
     void loadOperationEditor(int row);
     // Copies the editor controls back into the selected row.

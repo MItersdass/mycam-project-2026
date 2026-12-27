@@ -52,6 +52,10 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
     ${PROJECT_ROOT}/src/toolpath/SurfaceToolpath.cpp
     ${PROJECT_ROOT}/src/geometry/Surface.h
+    ${PROJECT_ROOT}/src/geometry/Feature.cpp
+    ${PROJECT_ROOT}/src/geometry/Feature.h
+    ${PROJECT_ROOT}/src/plan/ProcessPlanner.cpp
+    ${PROJECT_ROOT}/src/plan/ProcessPlanner.h
     ${PROJECT_ROOT}/src/gcode/ParamCheck.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeReader.cpp
     ${PROJECT_ROOT}/src/gcode/Runoff.cpp
@@ -229,6 +233,12 @@ cam_setup_target(five_axis_dump)
 add_executable(surface_test surface_test.cpp ${CORE_SOURCES})
 cam_setup_target(surface_test)
 
+# ---------------------------------------------------------------------------
+# 19. Feature recognition and process planning
+# ---------------------------------------------------------------------------
+add_executable(process_plan_test process_plan_test.cpp ${CORE_SOURCES})
+cam_setup_target(process_plan_test)
+
 add_executable(runoff_debug runoff_debug.cpp ${CORE_SOURCES})
 cam_setup_target(runoff_debug)
 
@@ -263,3 +273,4 @@ add_test(NAME tool_library_test COMMAND tool_library_test)
 add_test(NAME gcode_roundtrip_test COMMAND gcode_roundtrip_test)
 add_test(NAME five_axis_test COMMAND five_axis_test)
 add_test(NAME surface_test COMMAND surface_test)
+add_test(NAME process_plan_test COMMAND process_plan_test)

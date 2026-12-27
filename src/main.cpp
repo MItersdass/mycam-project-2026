@@ -1,4 +1,4 @@
-// MyCAM - 2.5D contour milling CAM for CNC machining centres.
+﻿// MyCAM - 2.5D contour milling CAM for CNC machining centres.
 //
 // Milestone 1: a working main window that can load a contour file, compute the
 // toolpath and show / save the generated G-code. The OpenCASCADE 3D view and
@@ -15,6 +15,7 @@
 #include "app/MainWindow.h"
 #include "geometry/StepImporter.h"
 #include "gcode/GCodeReader.h"
+#include "geometry/FeatureRecognizer.h"
 #include "gcode/Program.h"
 #include "gcode/Runoff.h"
 
@@ -41,6 +42,40 @@ int main(int argc, char* argv[])
     // hole depths are what drive it, and they come from face geometry. Running
     //     MyCAM.exe --holes part.stp
     // prints them without opening a window.
+    // ---- --features <file.stp> ----
+    //
+    // Prints the machining features recognised in a STEP file: holes, pockets, bosses,
+    // slots, free-form faces. This is what the "自动规划" button works from, and printing
+    // it is the quickest way to see why a plan came out the way it did.
+    for (int i = 1; i < argc; ++i)
+    {
+        if (QString::fromLocal8Bit(argv[i]) != QStringLiteral("--features"))
+            continue;
+
+        if (i + 1 >= argc)
+        {
+            std::fprintf(stderr, "usage: MyCAM --features <file.stp>\n");
+            return 2;
+        }
+
+        cam::FeatureRecognizer rec;
+        const cam::FeatureSet set = rec.recognise(argv[i + 1]);
+
+        std::printf("file: %s\n", argv[i + 1]);
+        std::printf("bounds: X %.1f..%.1f  Y %.1f..%.1f  Z %.1f..%.1f\n",
+                    set.minX, set.maxX, set.minY, set.maxY, set.minZ, set.maxZ);
+        std::printf("features: %zu (%s)\n\n", set.features.size(), set.summary().c_str());
+
+        for (std::size_t k = 0; k < set.features.size(); ++k)
+        {
+            const cam::Feature& f = set.features[k];
+            std::printf("%2zu. %-8s %s\n", k + 1,
+                        cam::featureTypeName(f.type), f.label().c_str());
+        }
+
+        return 0;
+    }
+
     for (int i = 1; i < argc; ++i)
     {
         if (QString::fromLocal8Bit(argv[i]) != QStringLiteral("--holes"))
