@@ -3,6 +3,7 @@
 // Basic data model for machining parameters.
 // Header-only and dependency-free so every module can include it.
 
+
 #include <cmath>
 #include <vector>
 
@@ -15,6 +16,30 @@ struct Point3
     double y = 0.0;
     double z = 0.0;
 };
+
+// A direction in space. Unit length when it comes from a surface normal; may be any
+// length when it is a plain vector being added or scaled.
+struct Vector3
+{
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+
+    double length() const
+    {
+        return std::sqrt(x * x + y * y + z * z);
+    }
+
+    // The same direction with length 1. A zero vector is returned unchanged.
+    Vector3 normalised() const
+    {
+        const double l = length();
+        if (l < 1e-12)
+            return Vector3{0.0, 0.0, 1.0};
+        return Vector3{x / l, y / l, z / l};
+    }
+};
+
 
 // A 2D point on the machining plane (XY), used for contour offsetting.
 struct Point2

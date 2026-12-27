@@ -181,6 +181,8 @@ list(APPEND APP_SOURCES
     src/toolpath/CornerClean.h
     src/toolpath/Playback.cpp
     src/toolpath/Playback.h
+    src/toolpath/SurfaceToolpath.cpp
+    src/toolpath/SurfaceToolpath.h
     src/gcode/GCodeWriter.cpp
     src/gcode/GCodeWriter.h
     src/gcode/GCodeReader.cpp
@@ -215,6 +217,9 @@ if(MYCAM_ENABLE_OCCT)
         src/geometry/StepImporter.h
         src/geometry/ContourExtractor.cpp
         src/geometry/ContourExtractor.h
+    src/geometry/StepSurfaces.cpp
+    src/geometry/StepSurfaces.h
+    src/geometry/Surface.h
         src/render/OcctViewer.cpp
         src/render/OcctViewer.h
     )

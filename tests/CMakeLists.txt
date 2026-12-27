@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+﻿cmake_minimum_required(VERSION 3.21)
 
 # ---------------------------------------------------------------------------
 # Standalone core tests: no Qt / OpenCASCADE dependency.
@@ -50,6 +50,8 @@ set(CORE_SOURCES
     ${PROJECT_ROOT}/src/toolpath/Playback.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeWriter.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeValidator.cpp
+    ${PROJECT_ROOT}/src/toolpath/SurfaceToolpath.cpp
+    ${PROJECT_ROOT}/src/geometry/Surface.h
     ${PROJECT_ROOT}/src/gcode/ParamCheck.cpp
     ${PROJECT_ROOT}/src/gcode/GCodeReader.cpp
     ${PROJECT_ROOT}/src/gcode/Runoff.cpp
@@ -221,6 +223,12 @@ cam_setup_target(five_axis_test)
 add_executable(five_axis_dump five_axis_dump.cpp ${CORE_SOURCES})
 cam_setup_target(five_axis_dump)
 
+# ---------------------------------------------------------------------------
+# 18. Surface toolpaths
+# ---------------------------------------------------------------------------
+add_executable(surface_test surface_test.cpp ${CORE_SOURCES})
+cam_setup_target(surface_test)
+
 add_executable(runoff_debug runoff_debug.cpp ${CORE_SOURCES})
 cam_setup_target(runoff_debug)
 
@@ -254,3 +262,4 @@ add_test(NAME operation_list_test COMMAND operation_list_test)
 add_test(NAME tool_library_test COMMAND tool_library_test)
 add_test(NAME gcode_roundtrip_test COMMAND gcode_roundtrip_test)
 add_test(NAME five_axis_test COMMAND five_axis_test)
+add_test(NAME surface_test COMMAND surface_test)
