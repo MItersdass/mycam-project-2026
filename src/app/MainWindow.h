@@ -171,6 +171,11 @@ private:
     QSpinBox*       m_programNo    = nullptr;
     QCheckBox*      m_climbMilling = nullptr;
     QCheckBox*      m_useG54       = nullptr;
+
+    // Five-axis output: which dialect, and which rotary axes the machine has.
+    QComboBox*   m_fiveAxisPost = nullptr;
+    QCheckBox*   m_hasAxisA     = nullptr;
+    QCheckBox*   m_hasAxisB     = nullptr;
     QComboBox*      m_strategy     = nullptr;   // 轮廓铣 / 挖腔
     QDoubleSpinBox* m_stepOver     = nullptr;   // 挖腔步距（% 刀具直径）
     QCheckBox*      m_useArcs      = nullptr;   // 圆孔输出 G02/G03
@@ -235,6 +240,10 @@ private:
     QDoubleSpinBox* m_opCutDepth     = nullptr;
     QDoubleSpinBox* m_opStepOver     = nullptr;
 
+
+    // 3+2 tilt of the selected operation, degrees.
+    QDoubleSpinBox* m_opTiltA = nullptr;
+    QDoubleSpinBox* m_opTiltB = nullptr;
     std::vector<OperationItem> m_operations;
 
     // ---- tool library ----

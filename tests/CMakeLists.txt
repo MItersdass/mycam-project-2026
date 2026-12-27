@@ -212,6 +212,15 @@ cam_setup_target(gcode_dump)
 add_executable(gcode_roundtrip_test gcode_roundtrip_test.cpp ${CORE_SOURCES})
 cam_setup_target(gcode_roundtrip_test)
 
+# ---------------------------------------------------------------------------
+# 17. Five-axis (3+2) output
+# ---------------------------------------------------------------------------
+add_executable(five_axis_test five_axis_test.cpp ${CORE_SOURCES})
+cam_setup_target(five_axis_test)
+
+add_executable(five_axis_dump five_axis_dump.cpp ${CORE_SOURCES})
+cam_setup_target(five_axis_dump)
+
 add_executable(runoff_debug runoff_debug.cpp ${CORE_SOURCES})
 cam_setup_target(runoff_debug)
 
@@ -244,3 +253,4 @@ add_test(NAME program_three_test COMMAND program_three_test)
 add_test(NAME operation_list_test COMMAND operation_list_test)
 add_test(NAME tool_library_test COMMAND tool_library_test)
 add_test(NAME gcode_roundtrip_test COMMAND gcode_roundtrip_test)
+add_test(NAME five_axis_test COMMAND five_axis_test)

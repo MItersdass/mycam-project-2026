@@ -1,4 +1,4 @@
-#include "gcode/Program.h"
+﻿#include "gcode/Program.h"
 
 #include <algorithm>
 #include <cmath>
@@ -96,6 +96,56 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
         return res;
     }
 
+
+    // ---- five-axis availability check ----
+    //
+    // An operation with a tilt needs a rotary axis to achieve it. A program that asks for a
+    // 45 degree tilt and is sent to a machine that cannot tilt runs as if the tilt were not
+    // there: the header still says 45 degrees, nothing turns, and the part comes out wrong
+    // in a way no error message warns about. Refusing here is the only safe answer - a
+    // program that cannot run is better than one that runs incorrectly.
+    for (std::size_t i = 0; i < operations.size(); ++i)
+    {
+        const Operation& op = operations[i];
+
+        if (!op.indexed())
+            continue;
+
+        if (options.fiveAxis == FiveAxisPost::Off)
+        {
+            char buf[256];
+            std::snprintf(buf, sizeof(buf),
+                          "工序 %d 要求倾斜 (A=%.1f B=%.1f)，但后处理为三轴模式",
+                          static_cast<int>(i) + 1, op.tiltA, op.tiltB);
+            res.error = buf;
+            res.steps.push_back(ProgramResult::Step{static_cast<int>(i), op.label(), false, buf, false});
+            return res;
+        }
+
+        // Which axis the angle actually needs.
+        if (op.tiltA != 0.0 && !options.hasAxisA)
+        {
+            char buf[256];
+            std::snprintf(buf, sizeof(buf),
+                          "工序 %d 需要 A 轴转动 %.1f°，但机床上没有 A 轴",
+                          static_cast<int>(i) + 1, op.tiltA);
+            res.error = buf;
+            res.steps.push_back(ProgramResult::Step{static_cast<int>(i), op.label(), false, buf, false});
+            return res;
+        }
+
+        if (op.tiltB != 0.0 && !options.hasAxisB)
+        {
+            char buf[256];
+            std::snprintf(buf, sizeof(buf),
+                          "工序 %d 需要 B 轴转动 %.1f°，但机床上没有 B 轴",
+                          static_cast<int>(i) + 1, op.tiltB);
+            res.error = buf;
+            res.steps.push_back(ProgramResult::Step{static_cast<int>(i), op.label(), false, buf, false});
+            return res;
+        }
+    }
+
     std::string& g = res.code;
 
     g += "%\n";
@@ -179,6 +229,35 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
             currentTool = op.tool.number;
         }
 
+        // ---- 3+2 orientation for this operation ----
+        //
+        // The tilt is per OPERATION: one program may cut a slanted feature at 30° and then
+        // come back to vertical for the rest. It is set here, after the tool change and
+        // before any motion, so the plane exists before the tool starts moving.
+        if (op.indexed() && options.fiveAxis != FiveAxisPost::Off)
+        {
+            char b[256];
+
+            if (options.fiveAxis == FiveAxisPost::Fanuc)
+            {
+                std::snprintf(b, sizeof(b),
+                              "G68.2 P1 Q0 I%.3f J%.3f K0.000",
+                              op.tiltA, op.tiltB);
+                g += b;
+                g += "\n";
+                g += "G53.1\n";
+            }
+            else
+            {
+                std::snprintf(b, sizeof(b),
+                              "CYCLE800(0, \"TABLE\", 0, 57, 0, 0, 0, %.3f, %.3f, 0, 0, 0, 0, 0, 0, 1)",
+                              op.tiltA, op.tiltB);
+                g += b;
+                g += "\n";
+            }
+        }
+
+        // ---- spindle start ----
         // ---- spindle start ----
         //
         // A fresh S/M03 per operation, ALWAYS - the speed differs per tool, and M05
@@ -237,6 +316,8 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
             mp.cutDepth         = op.cutDepth;
             mp.radialAllowance  = op.radialAllowance;
             mp.climbMilling     = op.climbMilling;
+            mp.tiltA            = op.tiltA;
+            mp.tiltB            = op.tiltB;
             mp.useArcs          = op.useArcs;
             mp.continuousPocket = op.continuousPocket;
 
@@ -300,6 +381,7 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
                 go.scope           = GCodeScope::MotionOnly;
                 go.emitLineNumbers = false;
                 go.emitComments    = true;
+                go.fiveAxis       = options.fiveAxis;
 
                 GCodeWriter writer;
                 body = writer.build(cr.path, op.tool, mp, go);
@@ -344,6 +426,7 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
                 go.scope           = GCodeScope::MotionOnly;
                 go.emitLineNumbers = false;  // numbering would collide between blocks
                 go.emitComments    = true;
+                go.fiveAxis       = options.fiveAxis;
 
                 GCodeWriter writer;
                 body = writer.build(tp.annotated, op.tool, mp, go);
@@ -439,6 +522,24 @@ ProgramResult buildProgram(const std::vector<Operation>& operations,
 
         step.ok = true;
         res.steps.push_back(step);
+    }
+
+    // Cancel any tilt the program left active. G68.2 / CYCLE800 survive M30 on some
+    // controls, so the next program would run in a rotated frame - a classic way to
+    // crash the second job on a machine.
+    {
+        bool anyTilt = false;
+        for (const Operation& op : operations)
+            if (op.indexed())
+                anyTilt = true;
+
+        if (anyTilt && options.fiveAxis != FiveAxisPost::Off)
+        {
+            if (options.fiveAxis == FiveAxisPost::Fanuc)
+                g += "G69\n";
+            else
+                g += "CYCLE800()\n";
+        }
     }
 
     g += "\nM30\n";

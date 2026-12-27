@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // G-code output for Fanuc-compatible machining centres.
 //
@@ -29,6 +29,24 @@ enum class GCodeScope
     MotionOnly     // rapids, feeds and the final retract; nothing else
 };
 
+// How a machine is told to index to a tilted orientation (3+2).
+//
+// The three controls express the same idea in completely different words, and getting the
+// words wrong is a syntax error at best and a crash at worst:
+//
+//   Fanuc   G68.2 P1 Q.. X.. Y.. Z.. I.. J.. K..  then  G53.1
+//   Siemens CYCLE800(...)  or  TRAORI
+//   Haas    G268 / G254 (Haas has no G68.2)
+//
+// Off means: a three-axis program, which is what every program was before five-axis
+// support existed. Nothing is emitted.
+enum class FiveAxisPost
+{
+    Off = 0,      // no rotary axes in the output
+    Fanuc = 1,    // G68.2 tilted work plane, G53.1 tool axis
+    Siemens = 2   // CYCLE800
+};
+
 struct GCodeOptions
 {
     int  programNumber   = 1000;   // program number (O)
@@ -40,6 +58,15 @@ struct GCodeOptions
     int  lineNumberStep  = 10;     // sequence number increment
     bool emitComments    = true;   // emit ( ... ) comments
     GCodeScope scope     = GCodeScope::FullProgram;
+
+    // ---- five-axis (3+2) ----
+    //
+    // Which rotary axes the machine has, and how it is told to go there.
+    // The angles themselves come from the operation; these fields only say how to express
+    // them. With all angles zero nothing changes: the program is a plain three-axis one.
+    FiveAxisPost fiveAxis = FiveAxisPost::Off;
+    int  rotaryAxisA = 0;        // machine A axis index, used in comment and check
+    int  rotaryAxisB = 0;
 };
 
 class GCodeWriter

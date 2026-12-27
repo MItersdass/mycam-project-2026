@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Basic data model for machining parameters.
 // Header-only and dependency-free so every module can include it.
@@ -225,6 +225,13 @@ struct MachiningParams
     double plungeFeed   = 200.0; // mm/min, vertical plunge feed
     double spindleSpeed = 6000;  // rpm (S)
     bool   climbMilling = true;  // true = climb (conventional = false)
+
+    // ---- 3+2 (indexed five-axis) ----
+    //
+    // Tool axis tilted by A (about X) and B (about Y), in degrees, fixed for the whole
+    // operation. Zero is the normal three-axis behaviour.
+    double tiltA = 0.0;
+    double tiltB = 0.0;
 
     // Extra clearance added to safeZ when the tool retreats between passes.
     double retractClearance = 1.0; // mm

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Per-operation settings used by the editable operation list.
 //
@@ -44,6 +44,12 @@ struct OperationItem
     bool   avoidHoles      = false;
 
     // ---- drill ----
+    // ---- 3+2 tilt ----
+    //
+    // Fixed tool-axis rotation, in degrees, for this row. Zero = the tool stays vertical.
+    double tiltA = 0.0;
+    double tiltB = 0.0;
+
     double retractZ          = 2.0;
     double throughOverTravel = 2.0;
 

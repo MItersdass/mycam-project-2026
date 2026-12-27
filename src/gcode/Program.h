@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Multi-operation programs.
 //
@@ -27,6 +27,8 @@
 #include "geometry/StepImporter.h"
 #include "model/Tool.h"
 #include "toolpath/Drilling.h"
+#include "gcode/GCodeWriter.h"
+    #include "gcode/GCodeWriter.h"
 
 namespace cam {
 
@@ -69,6 +71,21 @@ struct Operation
     double throughOverTravel = 2.0;
     double peckDepth         = 0.0;
 
+    // ---- 3+2 (indexed five-axis) orientation ----
+    //
+    // The tool axis is tilted by A (around X) and B (around Y) and then FIXED for the whole
+    // operation. This is "3+2" - the machine indexes to an angle and then does an ordinary
+    // three-axis job - as opposed to true simultaneous five-axis, where the axis changes
+    // continuously through the cut.
+    //
+    // Zero means the tool stays vertical, which is exactly what a three-axis machine does,
+    // so a program built from an operation with both angles zero is unchanged.
+    double tiltA = 0.0;   // degrees, rotation about X
+    double tiltB = 0.0;   // degrees, rotation about Y
+
+    // True when the operation needs the rotary axes.
+    bool indexed() const { return tiltA != 0.0 || tiltB != 0.0; }
+
     // Human-readable label for the UI, e.g. "钻孔 Ø3.5 (T1)".
     std::string label() const;
 };
@@ -77,6 +94,16 @@ struct ProgramOptions
 {
     bool useG54     = true;
     int  programNo  = 1000;
+
+    // Five-axis output style. Off = three-axis (default).
+    FiveAxisPost fiveAxis = FiveAxisPost::Off;
+
+    // Rotary axes actually present on the machine. Used to reject a tilt the machine
+    // cannot reach: a program with a 45 degree tilt sent to a three-axis machine runs as
+    // if the tilt did not exist, and the part is wrong rather than the program failing.
+    bool hasAxisA = false;
+    bool hasAxisB = false;
+    bool hasAxisC = false;
 };
 
 struct ProgramResult

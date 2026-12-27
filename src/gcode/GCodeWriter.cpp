@@ -1,4 +1,4 @@
-#include "gcode/GCodeWriter.h"
+﻿#include "gcode/GCodeWriter.h"
 
 #include <cmath>
 #include <cstdio>
@@ -224,6 +224,43 @@ std::string GCodeWriter::build(const AnnotatedToolpath& path,
             appendBlock(out, lineNo, options, init + "G17 G40 G49");   // XY 平面、取消刀补、取消长度补偿
     }
 
+    // ---- 3+2 orientation ----
+    //
+    // Emitted right after the initial state and before any motion: the tilted work plane has
+    // to be established while the tool is still at the clearance height, not in the middle of
+    // a cut. The angles come from params; with both zero nothing is written and the program
+    // is the same three-axis one it always was.
+    const bool tilted = (params.tiltA != 0.0 || params.tiltB != 0.0);
+
+    if (tilted && options.fiveAxis != FiveAxisPost::Off)
+    {
+        char b[256];
+
+        if (options.fiveAxis == FiveAxisPost::Fanuc)
+        {
+            // G68.2 P1: the "tilted work plane" feature - the machine turns the axes and
+            // the rest of the program is written in the tilted frame.
+            //
+            // I J K carry the Euler angles (A about X, B about Y, C about Z). G53.1 then
+            // tells the control the tool axis is the Z of that frame, so the operation
+            // stays ordinary XYZ from here on.
+            std::snprintf(b, sizeof(b),
+                          "G68.2 P1 Q0 I%.3f J%.3f K0.000",
+                          params.tiltA, params.tiltB);
+            appendBlock(out, lineNo, options, b);
+            appendBlock(out, lineNo, options, "G53.1");
+        }
+        else
+        {
+            // Siemens: CYCLE800 with the table rotation.
+            std::snprintf(b, sizeof(b),
+                          "CYCLE800(0, \"TABLE\", 0, 57, 0, 0, 0, %.3f, %.3f, 0, 0, 0, 0, 0, 0, 1)",
+                          params.tiltA, params.tiltB);
+            appendBlock(out, lineNo, options, b);
+        }
+    }
+
+    // ---- 主轴与换刀 ----
     // ---- 主轴与换刀 ----
     {
         std::ostringstream os;
@@ -343,7 +380,17 @@ std::string GCodeWriter::build(const AnnotatedToolpath& path,
     }
 
     // ---- 程序尾 ----
-    appendBlock(out, lineNo, options, "G00 Z" + coord(params.safeZ));
+    // Cancel the tilted work plane before parking the machine. Leaving G68.2 active
+    // across a program end leaves the next program running in a rotated frame - a classic
+    // way to crash the second job on a machine.
+    if (tilted && options.fiveAxis != FiveAxisPost::Off)
+    {
+        if (options.fiveAxis == FiveAxisPost::Fanuc)
+            appendBlock(out, lineNo, options, "G69");
+        else
+            appendBlock(out, lineNo, options, "CYCLE800()");
+    }
+
     appendBlock(out, lineNo, options, "M05");           // 主轴停止
     appendBlock(out, lineNo, options, "G91 G28 Z0");    // 回参考点（Z 向）
     appendBlock(out, lineNo, options, "G90");

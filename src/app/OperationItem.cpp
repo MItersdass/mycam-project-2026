@@ -1,4 +1,4 @@
-#include "app/OperationItem.h"
+﻿#include "app/OperationItem.h"
 
 #include <cstdio>
 
@@ -35,6 +35,8 @@ Operation OperationItem::toOperation() const
     op.avoidHoles          = avoidHoles;
     op.retractZ            = retractZ;
     op.throughOverTravel   = throughOverTravel;
+    op.tiltA                = tiltA;
+    op.tiltB                = tiltB;
 
     return op;
 }

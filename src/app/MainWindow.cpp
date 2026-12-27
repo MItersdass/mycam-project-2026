@@ -444,6 +444,31 @@ void MainWindow::buildUi()
 
         m_programNo = makeSpin(box, 1, 9999, 1, QString());
         m_useG54    = new QCheckBox(QStringLiteral("使用 G54"), box);
+        // ---- five-axis output ----
+        //
+        // "三轴" keeps the program exactly as it always was. The other two make the
+        // machine index to a tilt before cutting, using the dialect that control
+        // understands - and only when an operation actually asks for a tilt.
+        m_fiveAxisPost = new QComboBox(box);
+        guardWheel(m_fiveAxisPost);
+        m_fiveAxisPost->addItem(QStringLiteral("三轴（不倾斜）"), static_cast<int>(FiveAxisPost::Off));
+        m_fiveAxisPost->addItem(QStringLiteral("Fanuc（G68.2 / G53.1）"), static_cast<int>(FiveAxisPost::Fanuc));
+        m_fiveAxisPost->addItem(QStringLiteral("Siemens（CYCLE800）"), static_cast<int>(FiveAxisPost::Siemens));
+        m_fiveAxisPost->setToolTip(
+            QStringLiteral("五轴机型与后处理。三轴时即使工序填了倾斜角也会报错，不会悄悄忽略。"));
+
+        // Which rotary axes this machine actually has. A tilt that needs a missing axis is
+        // refused rather than silently dropped.
+        auto* axisRow = new QHBoxLayout();
+        m_hasAxisA = new QCheckBox(QStringLiteral("A 轴"), box);
+        m_hasAxisB = new QCheckBox(QStringLiteral("B 轴"), box);
+        axisRow->addWidget(m_hasAxisA);
+        axisRow->addWidget(m_hasAxisB);
+        axisRow->addStretch(1);
+
+        form->addRow(QStringLiteral("五轴"), m_fiveAxisPost);
+        form->addRow(QStringLiteral("旋转轴"), axisRow);
+
         m_useG54->setChecked(true);
 
         form->addRow(QStringLiteral("程序号 O"), m_programNo);
@@ -580,6 +605,20 @@ void MainWindow::buildUi()
             form->addRow(QStringLiteral("下刀进给"), m_opPlunge);
             form->addRow(QStringLiteral("每刀深度"), m_opCutDepth);
             form->addRow(QStringLiteral("步距"), m_opStepOver);
+
+            // 3+2 tilt. Left at 0 (the default) the operation is an ordinary
+            // three-axis one and the program is bit-for-bit what it used to be.
+            //
+            // Only shown as a row in the form; whether the machine CAN tilt is a
+            // property of its configuration, checked when the program is built.
+            m_opTiltA = makeDoubleSpin(m_opEditor, -90.0, 90.0, 1.0, 1, QStringLiteral(" °"));
+            m_opTiltA->setToolTip(QStringLiteral("绕 X 轴倾斜（A 轴）。0 = 垂直。最大 ±90°"));
+
+            m_opTiltB = makeDoubleSpin(m_opEditor, -90.0, 90.0, 1.0, 1, QStringLiteral(" °"));
+            m_opTiltB->setToolTip(QStringLiteral("绕 Y 轴倾斜（B 轴）。0 = 垂直。最大 ±90°"));
+
+            form->addRow(QStringLiteral("A 倾斜"), m_opTiltA);
+            form->addRow(QStringLiteral("B 倾斜"), m_opTiltB);
         }
         vbox->addWidget(m_opEditor);
 
@@ -2037,6 +2076,8 @@ void MainWindow::loadOperationEditor(int row)
     m_opPlunge->setValue(op.plungeFeed);
     m_opCutDepth->setValue(op.cutDepth);
     m_opStepOver->setValue(op.stepOverPercent);
+    m_opTiltA->setValue(op.tiltA);
+    m_opTiltB->setValue(op.tiltB);
 }
 
 void MainWindow::storeOperationEditor(int row)
@@ -2054,6 +2095,8 @@ void MainWindow::storeOperationEditor(int row)
     op.plungeFeed       = m_opPlunge->value();
     op.cutDepth         = m_opCutDepth->value();
     op.stepOverPercent  = m_opStepOver->value();
+    op.tiltA            = m_opTiltA->value();
+    op.tiltB            = m_opTiltB->value();
 }
 
 // ---------------------------------------------------------------------------
@@ -2435,6 +2478,9 @@ void MainWindow::onBuildProgram()
     ProgramOptions po;
     po.useG54    = m_useG54 ? m_useG54->isChecked() : true;
     po.programNo = m_programNo ? m_programNo->value() : 1000;
+    po.fiveAxis  = static_cast<FiveAxisPost>(m_fiveAxisPost ? m_fiveAxisPost->currentData().toInt() : 0);
+    po.hasAxisA  = m_hasAxisA ? m_hasAxisA->isChecked() : false;
+    po.hasAxisB  = m_hasAxisB ? m_hasAxisB->isChecked() : false;
 
     const ProgramResult r = buildProgram(ops, m_holeInfo, m_contour, m_holes, po);
 
